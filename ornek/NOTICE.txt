@@ -1,0 +1,4 @@
+Fotoğraflar HDR+ Burst Photography Dataset setindendir (hdrplusdata.org), CC BY-SA 4.0.
+S. W. Hasinoff, D. Sharlet, R. Geiss, A. Adams, J. T. Barron, F. Kainz, J. Chen, M. Levoy.
+"Burst photography for high dynamic range and low-light imaging on mobile cameras", SIGGRAPH Asia 2016.
+Kareler küçültülüp yeniden JPEG olarak kaydedildi. Bu klasördeki dosyalar da CC BY-SA 4.0 ile paylaşılır.

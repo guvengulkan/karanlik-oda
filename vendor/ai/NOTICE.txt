@@ -1,0 +1,8 @@
+Bu klasördeki dosyalar yayımlandıkları hâliyle, yalnız adları değiştirilerek kullanılır.
+
+derinlik.onnx   Depth Anything V2 Small (ViT-S). Apache 2.0. https://github.com/DepthAnything/Depth-Anything-V2
+konu.onnx       U2-Net (u2netp). Apache 2.0. https://github.com/xuebinqin/U-2-Net
+kisi.tflite     MediaPipe Selfie Multiclass. Apache 2.0. https://ai.google.dev/edge/mediapipe
+dokun.task      MediaPipe Interactive Segmenter v2 (magic_touch). Apache 2.0. https://ai.google.dev/edge/mediapipe
+vision_*        @mediapipe/tasks-vision. Apache 2.0. NOTICE-mediapipe.txt
+ort*            ONNX Runtime Web. MIT, Copyright (c) Microsoft Corporation. https://github.com/microsoft/onnxruntime

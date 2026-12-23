@@ -22,12 +22,12 @@ export function createDial(root, { onPick = () => {}, onTurn = () => {} } = {}) 
     const g = c.getContext('2d'), x = w / 2, y = 500 * k; g.setTransform(D, 0, 0, D, 0, 0); g.clearRect(0, 0, w, h);
     g.beginPath(); g.arc(x, y, 500 * k - 1, 0, 7); g.strokeStyle = '#8dffcf'; g.lineWidth = 2; g.stroke();
     const line = (a, r2, col, lw, al) => { const s = Math.sin(a), n = -Math.cos(a); g.beginPath(); g.moveTo(x + s * 430 * k, y + n * 430 * k); g.lineTo(x + s * r2 * k, y + n * r2 * k); g.strokeStyle = col; g.globalAlpha = al; g.lineWidth = lw; g.stroke(); };
-    if (S.wheel) { if (!S.thumbs) S.items.forEach((_, j) => { const d = (j - i) * gap(); if (Math.abs(d) < 60) for (let n = 0; n < 5; n++) if (n < 1 || j < S.items.length - 1) line((d + n * gap() / 5) * RAD, n ? 416 : 396, j < i ? '#ff5c9e' : '#8dffcf', n ? 1.4 : 3, 1); }); }
+    if (S.wheel) { if (!S.thumbs) S.items.forEach((_, j) => { const d = (j - i) * gap(); if (Math.abs(d) < 60) for (let n = 0; n < 5; n++) if (n < 1 || j < S.items.length - 1) line((d + n * gap() / 5) * RAD, n ? 416 : 396, j < i ? '#ffb85c' : '#8dffcf', n ? 1.4 : 3, 1); }); }
     else {
       const pos = v / q.unit, home = (q.def ?? 0) / q.unit, T = tick(), lo = Math.min(pos, home), hi = Math.max(pos, home), span = 52 * RAD / T;
-      for (let n = Math.ceil(Math.max(q.min / q.unit, pos - span) - 1e-6); n <= Math.min(q.max / q.unit, pos + span) + 1e-6; n++) { const m = n % 10 === 0, at = Math.abs(n - home) < .01; line((n - pos) * T, at ? 388 : m ? 398 : 412, n >= lo - .01 && n <= hi + .01 && lo !== hi ? '#ff5c9e' : '#8dffcf', at ? 4 : m ? 2.5 : 1.4, Math.abs(n - pos) > span * .84 ? .35 : 1); }
+      for (let n = Math.ceil(Math.max(q.min / q.unit, pos - span) - 1e-6); n <= Math.min(q.max / q.unit, pos + span) + 1e-6; n++) { const m = n % 10 === 0, at = Math.abs(n - home) < .01; line((n - pos) * T, at ? 388 : m ? 398 : 412, n >= lo - .01 && n <= hi + .01 && lo !== hi ? '#ffb85c' : '#8dffcf', at ? 4 : m ? 2.5 : 1.4, Math.abs(n - pos) > span * .84 ? .35 : 1); }
     }
-    g.globalAlpha = 1; if (!S.thumbs) { g.fillStyle = '#ff5c9e'; g.beginPath(); g.moveTo(x - 7, y - 445 * k); g.lineTo(x + 7, y - 445 * k); g.lineTo(x, y - 431 * k); g.fill(); }
+    g.globalAlpha = 1; if (!S.thumbs) { g.fillStyle = '#ffb85c'; g.beginPath(); g.moveTo(x - 7, y - 445 * k); g.lineTo(x + 7, y - 445 * k); g.lineTo(x, y - 431 * k); g.fill(); }
   }
   const put = v => { const q = p(); if (S.wheel) { const j = Math.min(S.items.length - 1, Math.max(0, Math.round(v))); if (j === i) return; i = j; S.go(j); place(); } else q.set(fit(v, q)); show(); };
   const val = () => S.wheel ? i : p().get(), unit = () => S.wheel ? 1 : p().unit, end = () => S.wheel ? S.end() : p().end(p().name), soon = () => { clearTimeout(t); const f = end; t = setTimeout(f, 350); };

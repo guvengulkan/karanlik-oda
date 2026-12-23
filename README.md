@@ -8,10 +8,15 @@ Site: https://guvengulkan.github.io/karanlik-oda/
 
 - RAW işleme (LibRaw), 16 bit doğrusal, Rec. 2020 çalışma alanı
 - TIFF içe aktarma: 8, 16 ve 32 bit; RGB ve gri; sıkıştırmasız, LZW, ZIP ve PackBits; gömülü ICC profili
-- Işık, renk, eğri, renk karıştırıcı, renk derecelendirme, efekt, detay ve optik ayarları
-- Fırça, doğrusal ve radyal maske; iyileştirme ve klonlama; kırpma ve perspektif
+- Renk masası: Lift, Gamma, Gain ve Offset çarkları, Log çarkları, ton eğrisi, beş renk eğrisi, renk karıştırıcı
+- Düğüm zinciri: sabit aşamalar ayrı ayrı kapatılabilir; sonuna kendi çarkı, eğrileri, maskesi ve gücü olan en çok 12 düzeltici eklenir, sıralanır, adlandırılır
+- Ölçüm ekranları: RGB geçit, dalga, vektörskop ve histogram
+- `.cube` LUT içe ve dışa aktarma, kare galerisi, referans kareye renk eşleme
+- Tarayıcıda çalışan yapay zekâ: nesneye tıklayarak seçme, konu, gökyüzü, kişi, cilt, saç, giysi ve derinlik maskeleri; sahneye göre derecelendirme
+- Efekt, detay ve optik ayarları
+- Fırça, doğrusal, radyal ve renk aralığı maskesi; iyileştirme ve klonlama; kırpma ve perspektif
 - JPEG, PNG, WebP ve 16 bit TIFF dışa aktarma; sRGB, Display P3, Adobe RGB, ProPhoto RGB
-- Vizör arayüzü: tam ekran fotoğraf, her sekmede ayar kadranı, telefon düzeni, bütün ayarları açan panel ve ışık kaybını ölçüp öneri sunan yardımcı Obi
+- Vizör arayüzü: tam ekran fotoğraf, her sekmede ayar kadranı, telefon düzeni, ve ışık kaybını ölçüp öneri sunan yardımcı Obi
 
 ## Yerelde çalıştırma
 
@@ -22,6 +27,11 @@ Derleme adımı yok. Modüller ve Worker için bir HTTP sunucusu gerekir:
 ## Dosyalar
 
 - `js/app.js`: arayüz ve komutlar
+- `js/suite.js`: renk masası, düğümler, kitaplık
+- `js/scopes.js`: ölçüm ekranları
+- `js/ai.js`, `js/ai-worker.js`: yapay zekâ maskeleri
+- `js/match.js`: renk eşleme
+- `js/cube.js`: `.cube` okuma ve yazma
 - `js/dial.js`: ayar kadranı
 - `js/obi.js`: Obi'nin çizimi ve ışık ölçümü
 - `js/gl.js`: WebGL işleme hattı
@@ -34,3 +44,7 @@ Derleme adımı yok. Modüller ve Worker için bir HTTP sunucusu gerekir:
 ## Üçüncü taraf
 
 RAW çözücü LibRaw'dır (LGPL 2.1 veya CDDL 1.0). Ayrıntı: `vendor/libraw/NOTICE.txt`.
+
+Yapay zekâ modelleri ve çalıştırıcıları: `vendor/ai/NOTICE.txt` (Apache 2.0 ve MIT).
+
+Örnek fotoğraflar HDR+ Burst Photography Dataset setindendir (CC BY-SA 4.0): `ornek/NOTICE.txt`.

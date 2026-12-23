@@ -1,11 +1,15 @@
 import { Engine } from './gl.js';
-import { uid, clone, clamp, look, geom, fresh, freshRaw, pick, newMask, mapper, curveFn, PRESETS, withLook } from './model.js';
+import { uid, clone, clamp, look, geom, fresh, freshRaw, pick, newMask, mapper, curveFn, PRESETS, withLook, merge, gradeOf, bake, PRIM } from './model.js';
 import { openFile, isPhoto, decode, shrink, turned, nice, keepExif, writeExif, exifOf, tiff, embedIcc, toBlob, save, zip, db } from './io.js';
-import { SPACES, icc } from './color.js';
+import { SPACES, icc, working } from './color.js';
 import { develop, reduce, baseEV } from './raw.js';
 import { openTiff } from './tiff.js';
 import { createDial } from './dial.js';
 import { createObi, advise, where } from './obi.js';
+import { createSuite } from './suite.js';
+import { createAI, sizeOf as aiSize, KIND, join, tone, cancelAI } from './ai.js';
+import { dist, solve } from './match.js';
+import { parseCube, writeCube } from './cube.js';
 
 const $ = s => document.querySelector(s), stage = $('#stage'), ov = $('#ov'), panel = $('#panel');
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -24,23 +28,30 @@ let eng, photos = [], cur = null, src = null, tiny = null, sel = new Set(), tool
 let W = 0, H = 0, dpr = 1, dirty = false, busyDrag = false, idleT = 0, histDirty = true, lastHist = null;
 const view = { fit: true, z: 1, px: 0, py: 0 };
 let split = null, hold = false, showClip = false, zonePin = -1, zoneHover = -1, wbPick = false;
-let maskId = null, spotId = null, maskShow = false, painting = false, pending = null, ratio = 0, cursor = null;
-const brush = { r: 6, soft: 60, erase: false }, heal = { r: 2.5, clone: false };
+let maskId = null, spotId = null, shown = -1, painting = false, pending = null, ratio = 0, cursor = null;
+const brush = { r: 6, soft: 60, erase: false, on: false }, heal = { r: 2.5, clone: false };
 const E = () => cur.edit, mask = () => cur && E().masks.find(m => m.id === maskId);
 
 let toastT; function toast(msg, act, fn) { const t = $('#toast'); t.replaceChildren(msg); if (act) t.append(el('button', { textContent: act, onclick: () => { t.hidden = true; fn(); } })); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, act ? 7000 : 4500); }
-const busy = m => { $('#busy').hidden = !m; $('#busy').textContent = m || ''; mood(); };
+const busy = (m, stop) => { const b = $('#busy'); b.hidden = !m; b.replaceChildren(m || ''); if (m && stop) b.append(el('button', { textContent: 'İptal', onclick: stop })); mood(); };
 
 /* ---------- çizim ---------- */
 const full = () => tool === 'crop';
 let mapKey = '', mapVal; const map = () => { const e = E(), k = JSON.stringify([src.id, pick(e, geom()), full()]); return k === mapKey ? mapVal : (mapKey = k, mapVal = mapper(e, src.w, src.h, full())); };
 /* Yerleşim: kadran açıkken fotoğraf bütün ekranı kaplar (sinema); panel açıkken ya da "Düz zemin" seçiliyken boş alana bütünüyle sığar. */
-let pro = store.get('pro2', false), desk = store.get('desk', false), A = { x: 0, y: 0, w: 1, h: 1 }, docked = null;
-const dialOn = () => !pro, phone = () => innerWidth <= 860 || innerHeight <= 480, flag = (k, v) => document.body.classList.toggle(k, v);
+let pro = false, mode = '', desk = store.get('desk', false), A = { x: 0, y: 0, w: 1, h: 1 }, docked = null;
+const dialOn = () => !pro, suiteOn = () => mode === 'suite', phone = () => innerWidth <= 860 || innerHeight <= 480, flag = (k, v) => document.body.classList.toggle(k, v);
 // Telefonda histogram, görünüm düğmeleri ve kopyalama tek bir açılır kartta toplanır.
-function dock(ph) { if (ph === docked) return; docked = ph; flag('phone', ph); if (ph) $('#more').append($('#top'), $('#bar'), $('.wide')); else { $('aside').prepend($('#top')); $('header .gap').before($('#bar')); $('header .gap').after($('.wide')); flag('more', false); flag('strip', false); flag('bare', false); } }
+function dock(ph) {
+  if (ph !== docked) { docked = ph; pro = ph ? store.get('pro2', false) : store.get('pro3', true); }
+  const m = ph ? 'phone' : pro ? 'suite' : 'dial'; if (m === mode) return; mode = m; flag('phone', ph); flag('suite', m === 'suite');
+  // Önce herkes kendi yerine döner, sonra yeni düzenin yerleri doldurulur.
+  $('aside').prepend($('#top')); $('#top').append($('#hist'), $('#zones'), $('#info'), $('#rate')); $('header .gap').before($('#bar')); $('header .gap').after($('.wide')); $('main').prepend($('#more'), $('#film')); $('main').append($('#obi')); flag('more', false); flag('strip', false); flag('bare', false);
+  if (ph) $('#more').append($('#top'), $('#bar'), $('.wide')); else if (m === 'suite') { $('#vbar').append($('#obi'), $('#info'), el('span', { className: 'gap' }), $('#rate'), $('#bar')); $('#lbody').append($('#film')); $('#scope').append($('#zones')); } else $('#vbar').replaceChildren();
+  $('#bg').value = store.get(m === 'suite' ? 'bg2' : 'bg', m === 'suite' ? '38' : '119'); $('#say').hidden = true;
+}
 function layout() {
-  dock(phone()); const ph = docked, low = ph && innerHeight <= 480; flag('low', low); flag('dialing', dialOn()); $('#full').title = pro ? 'Kadrana dön (A)' : 'Tüm ayarlar (A)'; $('#full span').textContent = pro ? 'Kadrana dön' : 'Tüm ayarlar';
+  dock(phone()); const ph = docked, low = ph && innerHeight <= 480; flag('low', low); flag('dialing', dialOn()); $('#full').title = pro ? 'Kadrana dön (A)' : ph ? 'Tüm ayarlar (A)' : 'Renk masası (A)'; $('#full span').textContent = pro ? 'Kadrana dön' : ph ? 'Tüm ayarlar' : 'Renk masası';
   W = stage.clientWidth; H = stage.clientHeight; if (!W) return; const box = s => $(s).getBoundingClientRect(), css = (k, v) => document.body.style.setProperty(k, v), bare = ph && document.body.classList.contains('bare');
   if (dialOn()) {
     const side = low ? 60 : ph ? 0 : 346, rail = ph && !low ? 48 : 0; let k = low ? .42 : ph ? clamp(W / 780, .46, .8) : clamp(Math.min(H / 1000, (W - side - 118) / 890), .56, 1); if (!ph && ['crop', 'heal', 'mask'].includes(tool)) k = Math.min(k, .62);
@@ -48,6 +59,7 @@ function layout() {
     Object.assign($('#dial').style, { left: mid + 'px', width: w + 'px', height: h + 'px', clipPath: `circle(${R}px at 50% ${R}px)` }); $('#dial').style.setProperty('--k', k); $('#dial').style.setProperty('--in', ph ? 0 : k < .65 ? '12%' : '5%'); dial.size(w, h, k);
     css('--corner', rail + Math.max(4, h - (R - Math.sqrt(R * R - dx * dx)) + 3) + 'px'); css('--deck', rail + h + 'px');
   }
+  if (suiteOn()) { A = { x: 14, y: 14, w: Math.max(60, W - 28), h: Math.max(60, H - 28) }; if (sw !== innerWidth * 1e4 + innerHeight) { sw = innerWidth * 1e4 + innerHeight; suite.scopes(); suite.drawBend(); if (curveEl) drawCurve(); } return; }
   if (bare) { A = { x: 0, y: 0, w: W, h: H }; return; }
   if (ph) { const y = low ? 4 : box('header').bottom + 6, b = low ? H - 4 : dialOn() ? box('#dial').top - 6 : box('aside').top - 6; A = { x: 0, y, w: low && !dialOn() ? box('aside').left - 6 : low ? W - 60 : W, h: Math.max(60, b - y) }; return; }
   const y = Math.max(box('header').bottom, box('#bar').bottom) + 12, x = $('#film').hidden ? 28 : box('#film').right + 18, d = dialOn() ? box('#dial').top - 10 : H - 24;
@@ -59,10 +71,10 @@ function rect() { const m = map(), f = view.fit || full(), z = f ? fitZ(m) : vie
 const toImg = (x, y) => { const r = rect(); return [(x - r.x) / r.w, (y - r.y) / r.h]; };
 const toSrc = (x, y) => map().fwd(...toImg(x, y));
 const toScr = (u, v) => { const r = rect(), [a, b] = map().inv(u, v); return [r.x + a * r.w, r.y + b * r.h]; };
-const beforeOf = e => ({ ...fresh(), ...pick(e, geom()) });
+const beforeOf = e => ref ? { ...e, ...clone(ref.v), masks: [] } : { ...fresh(), ...pick(e, geom()) }; let ref = null, lastPx = null;
 
 function touch() { dirty = true; histDirty = true; schedule(); }
-let raf = 0; const schedule = () => { raf ||= requestAnimationFrame(draw); };
+let sw = 0, raf = 0; const schedule = () => { raf ||= requestAnimationFrame(draw); };
 const drag = () => { busyDrag = true; clearTimeout(idleT); idleT = setTimeout(() => { busyDrag = false; touch(); }, 180); hush(); };
 let out, bef;
 function draw() {
@@ -75,15 +87,17 @@ function draw() {
     if (long > lim) k *= lim / long;
     const sz = { w: Math.max(1, Math.round(m.w * k)), h: Math.max(1, Math.round(m.h * k)), full: full() };
     const i = E().masks.findIndex(x => x.id === maskId);
-    out = eng.render(src, E(), { ...sz, set, show: tool === 'mask' && (maskShow || painting) ? i : -1 });
+    out = eng.render(src, E(), { ...sz, set, show: tool === 'mask' && (shown >= 0 || painting) ? i : -1, showM: Math.max(0, shown) });
     if (set === 'view') eng.freeSet('hi');
     bef = needBef ? eng.render(src, beforeOf(E()), { ...sz, set: 'before' }) : null; if (!needBef) eng.freeSet('before');
     dirty = false;
-    if (histDirty) { lastHist = bins(eng.histogram(out)); drawHist(); histDirty = false; meter(); }
+    if (histDirty && !(tool === 'mask' && i >= 0 && (shown >= 0 || painting))) { lastPx = eng.histogram(out, suiteOn() ? busyDrag ? 260 : 520 : 300); lastHist = bins(lastPx); drawHist(); histDirty = false; meter(); if (suiteOn()) suite.scopes(); }
   }
   if (needBef && !bef) { dirty = true; return draw(); }
   eng.present(out, bef, { rect: [r.x * dpr, r.y * dpr, r.w * dpr, r.h * dpr], bg: [bg, bg, bg], split: hold ? 2 : full() ? -1 : split ?? -1, zone: [zoneHover >= 0 ? zoneHover : zonePin, +showClip] });
-  const s = $('#split'); s.hidden = split === null || full(); if (split !== null) { s.style.left = split * 100 + '%'; s.setAttribute('aria-valuenow', Math.round(split * 100)); }
+  const s = $('#split'), ri = $('#refi'); s.hidden = split === null || full(); ri.hidden = s.hidden || !ref?.frame;
+  if (!ri.hidden) { const m = map(), z = r.w / (m.w * Math.min(A.w / m.w, A.h / m.h)); ri.style.clipPath = `inset(0 ${100 - split * 100}% 0 0)`; ri.style.background = `rgb(${[bg, bg, bg].map(v => Math.round(v <= 1 ? v * 255 : v))})`; const i = ri.firstChild; i.style.backgroundImage = `url(${ref.frame})`; i.style.transform = `translate(${r.x + r.w / 2 - W / 2}px,${r.y + r.h / 2 - H / 2}px) scale(${z})`; }
+  if (split !== null) { s.style.left = split * 100 + '%'; s.setAttribute('aria-valuenow', Math.round(split * 100)); }
   $('#zfit').textContent = view.fit ? 'Sığdır' : '%' + Math.round(r.z * dpr * 100);
   drawOverlay();
 }
@@ -98,10 +112,11 @@ function area(g, b, w, h, col) {
 }
 function ctx(c) { const w = c.clientWidth, h = c.clientHeight, D = devicePixelRatio || 1; if (c.width !== Math.round(w * D) || c.height !== Math.round(h * D)) { c.width = Math.round(w * D); c.height = Math.round(h * D); } const g = c.getContext('2d'); g.setTransform(D, 0, 0, D, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h]; }
 function drawHist() {
+  if (suiteOn()) { if (curveEl?.isConnected) drawCurve(); return; }
   const [g, w, h] = ctx($('#hist')); if (!lastHist) return;
-  if (hReg) { const i = REG.indexOf(hReg); g.fillStyle = '#125d54'; g.fillRect(hReg[2] * w, 0, ((REG[i + 1]?.[2] ?? 1) - hReg[2]) * w, h); }
+  if (hReg) { const i = REG.indexOf(hReg); g.fillStyle = '#383838'; g.fillRect(hReg[2] * w, 0, ((REG[i + 1]?.[2] ?? 1) - hReg[2]) * w, h); }
   g.globalCompositeOperation = 'lighter';
-  if (cur?.edit.bw && !cur.edit.grade.s[1]) area(g, lastHist[3], w, h, '#bbb'); else ['#a8305c', '#1f9a55', '#2b4fa8'].forEach((c, i) => area(g, lastHist[i], w, h, c));
+  if (cur?.edit.bw && !cur.edit.grade.s[1]) area(g, lastHist[3], w, h, '#bbb'); else ['#7a2b2b', '#24642e', '#2b4080'].forEach((c, i) => { area(g, lastHist[i], w, h, c); g.strokeStyle = ['#e0605a', '#58c468', '#6a90ff'][i]; g.lineWidth = 1.2; g.stroke(); });
   g.globalCompositeOperation = 'source-over';
   if (hReg) { g.fillStyle = '#fff'; g.font = '600 14px Saira,Arial'; g.fillText(hReg[1] + '  ' + +E()[hReg[0]].toFixed(2), 8, 18); }
   if (curveEl?.isConnected) drawCurve();
@@ -129,17 +144,17 @@ function commit(label) {
   const s = JSON.stringify(E()); if (cur.hist[cur.hi]?.s === s) return;
   cur.hist = cur.hist.slice(Math.max(0, cur.hi - 120), cur.hi + 1); cur.hist.push({ label, s }); cur.hi = cur.hist.length - 1; after();
 }
-function after() { const p = cur; marks(); if (tool === 'hist') build(); clearTimeout(p.saveT); p.saveT = setTimeout(() => { thumb(p); persist(p); }, 500); look2(); }
-function go(i) { hush(); if (!cur || i < 0 || i >= cur.hist.length) return; cur.hi = i; cur.edit = JSON.parse(cur.hist[i].s); if (!mask()) maskId = null; spotId = null; touch(); tool === 'edit' ? refresh() : build(); after(); }
+function after() { const p = cur; marks(); if (suiteOn()) { suite.nodes(); if (store.get('left') === 'hist') suite.library(); } else if (tool === 'hist') build(); clearTimeout(p.saveT); p.saveT = setTimeout(() => { thumb(p); persist(p); }, 500); look2(); }
+function go(i) { hush(); if (!cur || i < 0 || i >= cur.hist.length) return; cur.hi = i; cur.edit = JSON.parse(cur.hist[i].s); if (!mask()) maskId = null; spotId = null; touch(); tool === 'edit' && !suiteOn() ? refresh() : build(); after(); }
 let warned = false;
-const persist = p => db.put({ id: p.id, name: p.name, blob: p.blob, edit: p.edit, rating: p.rating, exif: p.exif, order: p.order, sample: p.sample, raw: p.raw, tif: p.tif, prot: p.prot, ex: p.ex, lin: p.lin, base: p.base, gain: p.gain, mute: p.mute }).catch(() => { if (!warned) { warned = true; toast('Bu tarayıcı fotoğrafları saklayamıyor. Sekmeyi kapatmadan dışa aktar.'); } });
+const persist = p => db.put({ id: p.id, name: p.name, blob: p.blob, edit: p.edit, rating: p.rating, exif: p.exif, order: p.order, sample: p.sample, raw: p.raw, tif: p.tif, prot: p.prot, ex: p.ex, lin: p.lin, base: p.base, gain: p.gain, mute: p.mute, mats: Object.fromEntries(p.edit.masks.filter(m => p.mats[m.mat]).map(m => [m.mat, p.mats[m.mat]])) }).catch(() => { if (!warned) { warned = true; toast('Bu tarayıcı fotoğrafları saklayamıyor. Sekmeyi kapatmadan dışa aktar.'); } });
 function marks() { const has = !!cur; $('#undo').disabled = !has || cur.hi < 1; $('#redo').disabled = !has || cur.hi >= cur.hist.length - 1; $('#paste').disabled = !clip || !has; for (const i of ['copy', 'reset', 'export', 'cmp', 'clip', 'zin', 'zout', 'zfit']) $('#' + i).disabled = !has; }
 
 /* ---------- fotoğraflar ---------- */
 function small(p, edit, n, s) { const m = mapper(edit, s.w, s.h), k = Math.min(1, n / Math.max(m.w, m.h)); return eng.toCanvas(eng.render(s, edit, { w: Math.max(1, Math.round(m.w * k)), h: Math.max(1, Math.round(m.h * k)), set: 'thumb' })).toDataURL('image/jpeg', .85); }
 function shot(p) { $('#shots img').src = p.thumb || ''; $('#shots b').textContent = photos.length; }
 function thumb(p) { if (eng.gl.isContextLost() || !p.small) return; const s = little(p); p.thumb = small(p, p.edit, 210, s); eng.freeSource(s); if (p.img) p.img.src = p.thumb; if (p === cur) shot(p); }
-const little = p => p.lin ? eng.sourceLinear(p.lin, p.gain * 2 ** p.base, !p.tif) : eng.source(p.small, p.small.width, p.small.height);
+const little = p => Object.assign(p.lin ? eng.sourceLinear(p.lin, p.gain * 2 ** p.base, !p.tif) : eng.source(p.small, p.small.width, p.small.height), { mats: p.mats });
 const zero = p => p.raw && !p.tif ? freshRaw() : fresh();
 const linSmall = p => { const s = little(p), c = eng.toCanvas(eng.render(s, fresh(), { w: s.w, h: s.h, set: 'thumb' })); eng.freeSource(s); return shrink(c, 512); };
 // Çözülmüş RAW büyük yer tutar (24 MP için yaklaşık 144 MB); yalnız son iki kare bellekte kalır.
@@ -157,17 +172,18 @@ function rawOf(p) {
   });
   rawMem.set(p.id, r); r.catch(() => rawMem.delete(p.id)); while (rawMem.size > 2) rawMem.delete(rawMem.keys().next().value); return r;
 }
-async function load(p) {
+const load = async p => Object.assign(await load0(p), { mats: p.mats });
+async function load0(p) {
   if (p.raw) try { const d = await rawOf(p); return eng.sourceLinear(d, p.gain * 2 ** p.base, !p.tif); }
   catch (e) { console.warn('RAW:', e); if (p.tif) throw e; if (!p.blob) throw new Error('Bu RAW dosyası çözülemedi ve içinde kullanılabilir önizleme yok.');
     if (p.lin) throw new Error('RAW yeniden açılamadı: ' + e.message);
     p.raw = null; p.edit = { ...p.edit, rot: p.prot, sharp: 0, nrc: 0 }; p.hist = [{ label: 'Önizleme açıldı', s: JSON.stringify(p.edit) }]; p.hi = 0; p.small = null; persist(p); toast('Bu kameranın RAW biçimi çözülemedi; dosyadaki JPEG önizlemesi açıldı.'); }
   const img = await decode(p.blob, eng.max), s = eng.source(img, img.width, img.height); p.small ||= shrink(img, 512); img.close?.(); return s;
 }
-function make(o) { const e = { ...(o.raw && !o.tif ? freshRaw() : fresh()), ...o.edit }; const p = { rating: 0, exif: {}, order: Date.now() + Math.random(), ...o, edit: e, id: o.id || uid(), hi: 0 }; p.hist = [{ label: o.id ? 'Kayıtlı hâl' : 'İçe aktarıldı', s: JSON.stringify(e) }]; return p; }
+function make(o) { const e = { ...(o.raw && !o.tif ? freshRaw() : fresh()), ...o.edit }; const p = { rating: 0, exif: {}, mats: {}, order: Date.now() + Math.random(), ...o, edit: e, id: o.id || uid(), hi: 0 }; p.hist = [{ label: o.id ? 'Kayıtlı hâl' : 'İçe aktarıldı', s: JSON.stringify(e) }]; return p; }
 async function select(id) {
   const p = photos.find(x => x.id === id); if (!p) return;
-  hush(); cur = p; maskId = spotId = null; pending = null; wbPick = false; Object.assign(view, { fit: true, px: 0, py: 0 }); $('#empty').hidden = true;
+  hush(); cur = p; maskId = spotId = null; pending = picking = null; wbPick = false; Object.assign(view, { fit: true, px: 0, py: 0 }); $('#empty').hidden = true;
   film(); marks(); info(); store.set('cur', id); busy(p.raw && !rawMem.has(p.id) ? p.tif ? 'TIFF açılıyor…' : 'RAW işleniyor…' : 'Açılıyor…');
   try {
     const s = await load(p); if (cur !== p) { eng.freeSource(s); return; }
@@ -209,22 +225,22 @@ function film() {
     return el('div', { className: 'fr' + (sel.has(p.id) && sel.size > 1 ? ' sel' : '') }, b, attr(el('span', { className: 'n', textContent: '★'.repeat(p.rating) }), { 'aria-label': p.rating ? p.rating + ' yıldız' : '' }));
   })); f.scrollLeft = left; f.scrollTop = top; f.hidden = !photos.length; f.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); if (was !== f.hidden) { layout(); touch(); }
 }
-function info() { $('#info').textContent = !cur ? '' : sel.size > 1 ? sel.size + ' fotoğraf seçili. Yapıştırma ve dışa aktarma hepsine uygulanır.' : [cur.sample ? cur.name + ' (yapay örnek kare)' : cur.name, cur.exif?.camera, cur.exif?.lens, cur.exif?.shot, cur.tif ? `TIFF, ${cur.tif.bits || 16} bit${cur.tif.space ? ', ' + cur.tif.space : ', profil yok (sRGB sayıldı)'}` : cur.raw && src?.hdr ? 'RAW, 16 bit' : ''].filter(Boolean).join(', '); }
+function info() { $('#info').textContent = !cur ? '' : sel.size > 1 ? sel.size + ' fotoğraf seçili. Yapıştırma ve dışa aktarma hepsine uygulanır.' : [cur.name, cur.exif?.camera, cur.exif?.lens, cur.exif?.shot, cur.tif ? `TIFF, ${cur.tif.bits || 16} bit${cur.tif.space ? ', ' + cur.tif.space : ', profil yok (sRGB sayıldı)'}` : cur.raw && src?.hdr ? 'RAW, 16 bit' : ''].filter(Boolean).join(', '); }
 
 /* ---------- panel parçaları ---------- */
 let nid = 0;
 function slider(p, label, min, max, get, set, o = {}) {
-  const id = 's' + ++nid, def = o.def ?? 0, step = o.step ?? 1, r = el('input', { type: 'range', id, min, max, step }), n = attr(el('input', { type: 'number', min, max, step }), { 'aria-label': label + ' değeri' });
+  const id = 's' + ++nid, def = o.def ?? 0, step = o.step ?? 1, r = el('input', { type: 'range', id, min, max, step }), dec = step < .1 ? 2 : step < 1 ? 1 : 0, say = v => (v < 0 ? '−' : '') + Math.abs(v).toLocaleString('tr-TR', { minimumFractionDigits: dec, maximumFractionDigits: dec }), n = attr(el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off', className: 'nv' }), { 'aria-label': label + ' değeri' });
   if (o.track) r.style.setProperty('--tr', o.track);
   const l = el('label', { textContent: label, title: 'Çift tıkla: sıfırla', htmlFor: id }), row = el('div', { className: 's' }, l, r, n);
-  const show = () => { const v = get(); if (v == null) return; r.value = v; if (document.activeElement !== n) n.value = +(+v).toFixed(2); const a = (def - min) / (max - min) * 100, b = (v - min) / (max - min) * 100; r.style.setProperty('--a', Math.min(a, b) + '%'); r.style.setProperty('--b', Math.max(a, b) + '%'); row.classList.toggle('ch', Math.abs(v - def) > 1e-6); };
+  const show = () => { const v = get(); if (v == null) return; r.value = v; if (document.activeElement !== n) n.value = say(+v); const a = (def - min) / (max - min) * 100, b = (v - min) / (max - min) * 100; r.style.setProperty('--a', Math.min(a, b) + '%'); r.style.setProperty('--b', Math.max(a, b) + '%'); row.classList.toggle('ch', Math.abs(v - def) > 1e-6); };
   const put = v => { set(v); show(); if (!o.local) { drag(); touch(); } else drawOverlay(); }, end = () => { if (!o.local) commit(label); };
-  r.oninput = () => put(+r.value); r.onchange = end; n.onchange = () => { put(clamp(+n.value || 0, min, max)); n.value = get(); end(); }; l.ondblclick = r.ondblclick = () => { put(def); end(); };
+  r.oninput = () => put(+r.value); r.onchange = end; n.onchange = () => { put(clamp(parseFloat(n.value.replace(/[−–]/, '-').replace(',', '.')) || 0, min, max)); n.value = say(get()); end(); }; l.ondblclick = r.ondblclick = () => { put(def); end(); };
   refreshers.push(show); show(); p.append(row); return row;
 }
 const openS = store.get('open', { 'Işık': 1, 'Renk': 1 });
 let sec = 'Işık';
-function section(name, fill) { if (docked && name !== sec) return; const b = el('div', { className: 'body' }), d = el('details', { open: docked || !!openS[name] }, el('summary', { textContent: name }), b); d.ontoggle = () => { if (docked) return; openS[name] = d.open ? 1 : 0; store.set('open', openS); if (d.open) drawHist(); }; panel.append(d); fill(b); }
+function section(name, fill) {  if (docked && name !== sec) return; const b = el('div', { className: 'body' }), d = el('details', { open: docked || !!openS[name] }, el('summary', { textContent: name }), b); d.ontoggle = () => { if (docked) return; openS[name] = d.open ? 1 : 0; store.set('open', openS); if (d.open) drawHist(); }; panel.append(d); fill(b); }
 const btns = (p, ...list) => { const d = el('div', { className: 'btns' }); for (const [t, f, on] of list) { const b = el('button', { textContent: t, onclick: f }); if (on !== undefined) b.setAttribute('aria-pressed', on); d.append(b); } p.append(d); return d; };
 const check = (p, label, get, set) => { const c = el('input', { type: 'checkbox', onchange: () => set(c.checked) }); p.append(el('label', { className: 'ck' }, c, label)); const f = () => c.checked = get(); refreshers.push(f); f(); };
 const press = (s, v) => $(s).setAttribute('aria-pressed', v);
@@ -236,10 +252,10 @@ function build() {
   refreshers = []; nid = 0; const top = panel.scrollTop; panel.replaceChildren(); curveEl = null;
   [...$('#rail').children].forEach((b, i) => b.setAttribute('aria-pressed', TOOLS[i][0] === tool));
   flag('empty', !cur); if (dialOn()) deck(); layout(); refreshers.push(() => dial.show());
-  if (cur && src && !dialOn()) ({ edit: pEdit, crop: pCrop, heal: pHeal, mask: pMask, looks: pLooks, hist: pHist })[tool]();
+  if (suiteOn()) suite.build(); else if (cur && src && !dialOn()) ({ edit: pEdit, crop: pCrop, heal: pHeal, mask: pMask, looks: pLooks, hist: pHist })[tool]();
   panel.scrollTop = top; panel.scrollLeft = 0; if (lastHist) drawHist(); drawOverlay();
 }
-function setTool(t) { if (t === tool) return; hush(); tool = t; lookBase = null; pending = null; wbPick = false; view.fit ||= t === 'crop'; flag('more', false); flag('strip', false); panel.scrollTop = 0; build(); touch(); look2(); }
+function setTool(t) { if (suiteOn() && (t === 'looks' || t === 'hist')) return suite.left(t); if (t === tool) return; hush(); tool = t; suite.fromTool(t); lookBase = null; pending = picking = null; brush.on = false; shown = -1; wbPick = false; view.fit ||= t === 'crop'; flag('more', false); flag('strip', false); panel.scrollTop = 0; build(); touch(); look2(); return true; }
 
 /* ---------- kadran: her sekmenin kendi takımı ---------- */
 const dial = createDial($('#dial'), { onTurn: v => flag('turning', v) });
@@ -263,10 +279,10 @@ function deck() {
   ({ edit: dEdit, crop: dCrop, heal: dHeal, mask: dMask, looks: dLooks, hist: dHist })[tool]();
 }
 function dEdit() {
-  const [items, start] = SETS[cat], extra = { 'Işık': [chip('Otomatik', auto, undefined, { act: 1 })], 'Renk': [chip('Griyi seç', pickGray, wbPick, { act: 1 }), chip('Siyah beyaz', () => { E().bw = !E().bw; touch(); commit('Siyah beyaz'); build(); }, E().bw, { act: 1 })],
+  const [items, start] = SETS[cat], extra = { 'Işık': [chip('Otomatik', () => auto(), undefined, { act: 1 })], 'Renk': [chip('Griyi seç', pickGray, wbPick, { act: 1 }), chip('Siyah beyaz', () => { E().bw = !E().bw; touch(); commit('Siyah beyaz'); build(); }, E().bw, { act: 1 })],
     'Karışım': [['h', 'Ton'], ['s', 'Doygunluk'], ['l', 'Parlaklık']].map(([k, t]) => chip(t, () => { mixK = k; build(); }, mixK === k, { act: 1 })) }[cat] || [];
   dial.use({ id: cat, start, items: items || COL.map(([name, color], i) => D('mix' + i, name, { color, get: () => ed() ? E().mix[mixK][i] : 0, set: v => { E().mix[mixK][i] = v; live(); } })) });
-  chips(...extra, ...Object.keys(SETS).map(k => chip(k, () => { cat = k; wbPick = false; build(); }, cat === k)), ...['Eğri', 'Renk derecelendirme'].map(k => chip(k === 'Eğri' ? k : 'Çemberler', () => openSection(k))));
+  chips(...extra, ...Object.keys(SETS).map(k => chip(k, () => { cat = k; wbPick = false; build(); }, cat === k)), ...(docked ? ['Çarklar', 'Eğri', 'Renk derecelendirme'].map(k => chip(k === 'Renk derecelendirme' ? 'Log' : k, () => openSection(k))) : []));
 }
 function openSection(name) { sec = name; openS[name] = 1; toggleFull(); [...panel.querySelectorAll('summary')].find(x => x.textContent === name)?.scrollIntoView(); }
 function dCrop() {
@@ -282,34 +298,34 @@ function dHeal() {
 function dMask() {
   const m = mask(), list = E().masks, M = (k, name, o) => D(k, name, { get: () => mask()?.[k] ?? 0, set: v => { if (mask()) { mask()[k] = v; live(); } }, ...o });
   if (m) dial.use({ id: 'mask-' + m.type, start: m.type === 'linear' ? 0 : m.type === 'radial' ? 1 : 2, items: [
-    ...(m.type === 'brush' ? [{ ...sizeOf(brush, 'Fırça boyu', .5, 30, .5, 6) }, { k: 'soft', name: 'Yumuşaklık', min: 0, max: 100, unit: 1, def: 60, get: () => brush.soft, set: v => { brush.soft = v; drawOverlay(); }, end: () => {} }] : m.type === 'radial' ? [M('fea', 'Yumuşaklık', { min: 0, def: 50 })] : []),
-    M('exp', 'Pozlama', { min: -4, max: 4, unit: .05 }), M('con', 'Kontrast'), M('hi', 'Parlaklar'), M('sh', 'Gölgeler'), M('temp', 'Sıcaklık'), M('tint', 'Ton'), M('sat', 'Doygunluk'), M('tex', 'Doku'), M('cla', 'Netlik'), M('deh', 'Pus giderme'), M('lo', 'En koyu', from0), M('hi2', 'En açık', { min: 0, def: 100 })] });
-  else hintOn(pending === 'linear' ? 'Etkinin başlayacağı yerden biteceği yere sürükle' : pending ? 'Merkezden dışa doğru sürükle' : list.length ? 'Bir maske seç ya da yenisini ekle' : 'Ayarı yalnız seçtiğin alana uygula');
-  chips(...(m?.type === 'brush' ? [chip('Boya', () => { brush.erase = false; build(); }, !brush.erase, { act: 1 }), chip('Silgi', () => { brush.erase = true; build(); }, brush.erase, { act: 1 })] : []),
-    ...(m ? [chip('Göster', () => { maskShow = !maskShow; touch(); build(); }, maskShow, { act: 1, title: 'Maskeyi kırmızı göster' }), chip('Ters', () => { m.inv = !m.inv; touch(); commit('Maske ters'); build(); }, m.inv, { act: 1, title: 'Maskeyi tersine çevir' }), chip('Maskeyi sil', () => delMask(m.id), undefined, { act: 1 })] : []),
-    ...list.map((k, i) => chip(`${i + 1} ${{ brush: 'Fırça', linear: 'Doğrusal', radial: 'Radyal' }[k.type]}`, () => { maskId = maskId === k.id ? null : k.id; pending = null; build(); touch(); }, k.id === maskId)),
-    ...[['brush', '+ Fırça'], ['linear', '+ Doğrusal'], ['radial', '+ Radyal']].map(([k, t]) => chip(t, () => addMask(k), pending === k || undefined)));
+    ...(paints(m) ? [{ ...sizeOf(brush, 'Fırça boyu', .5, 30, .5, 6) }, { k: 'soft', name: 'Yumuşaklık', min: 0, max: 100, unit: 1, def: 60, get: () => brush.soft, set: v => { brush.soft = v; drawOverlay(); }, end: () => {} }] : m.type === 'radial' ? [M('fea', 'Yumuşaklık', { min: 0, def: 50 })] : []),
+    M('exp', 'Pozlama', { min: -4, max: 4, unit: .05 }), M('con', 'Kontrast'), M('hi', 'Parlaklar'), M('sh', 'Gölgeler'), M('temp', 'Sıcaklık'), M('tint', 'Ton'), M('sat', 'Doygunluk'), M('tex', 'Doku'), M('cla', 'Netlik'), M('deh', 'Pus giderme'), ...(m.mat === 'depth' ? [M('d0', 'Uzak sınır', from0), M('d1', 'Yakın sınır', { min: 0, def: 100 })] : []), M('lo', 'En koyu', from0), M('hi2', 'En açık', { min: 0, def: 100 })] });
+  else hintOn(pending === 'linear' ? 'Etkinin başlayacağı yerden biteceği yere sürükle' : pending === 'touch' ? 'Seçmek istediğin nesneye dokun' : pending ? 'Merkezden dışa doğru sürükle' : list.length ? 'Bir maske seç ya da yenisini ekle' : 'Ayarı yalnız seçtiğin alana uygula');
+  chips(...(m?.type === 'ai' && m.mat !== 'depth' ? [chip('Fırçayla düzelt', () => { brush.on = !brush.on; build(); }, brush.on, { act: 1 })] : []), ...(m && paints(m) ? [chip('Boya', () => { brush.erase = false; build(); }, !brush.erase, { act: 1 }), chip('Silgi', () => { brush.erase = true; build(); }, brush.erase, { act: 1 })] : []),
+    ...(m ? [chip('Göster', () => { shown = shown < 0 ? 0 : -1; touch(); build(); }, shown >= 0, { act: 1, title: 'Maskeyi kırmızı göster' }), chip('Ters', () => { m.inv = !m.inv; touch(); commit('Maske ters'); build(); }, m.inv, { act: 1, title: 'Maskeyi tersine çevir' }), chip('Maskeyi sil', () => delMask(m.id), undefined, { act: 1 })] : []),
+    ...list.map((k, i) => chip(maskName(k, i), () => { maskId = maskId === k.id ? null : k.id; pending = null; build(); touch(); }, k.id === maskId)),
+    ...[['brush', '+ Fırça'], ['linear', '+ Doğrusal'], ['radial', '+ Radyal'], ['touch', '+ Nesne'], ['subject', '+ Konu'], ['sky', '+ Gökyüzü'], ['person', '+ Kişi'], ['skin', '+ Cilt'], ['depth', '+ Derinlik']].map(([k, t]) => chip(t, () => addMask(k), pending === k || undefined)));
 }
 function dLooks() {
   if (!lookBase || lookBase.p !== cur) { lookBase = { p: cur, e: clone(E()) }; lookAt = 0; }
   const mine = store.get('looks', []), all = [{ name: 'Şu anki' }, ...PRESETS, ...mine], B = lookBase, b = { ...B.e, masks: [] }, own = lookAt > PRESETS.length;
-  const at = i => i ? withLook(B.e, all[i].v) : clone(B.e); B.img ||= [];
+  const at = i => i ? withLook(B.e, all[i].v, all[i].name) : clone(B.e); B.img ||= [];
   dial.use({ id: 'looks' + cur.id, wheel: true, thumbs: true, name: 'Görünüm', start: lookAt, items: all.map((p, i) => ({ name: p.name, img: B.img[i] })), text: i => all[i].name, go: i => { lookAt = i; cur.edit = at(i); live(); }, end: () => { commit(lookAt ? all[lookAt].name : 'Görünüm geri alındı'); chipsL(); } });
-  const chipsL = () => chips(chip('Görünüm olarak kaydet', () => { store.set('looks', [...mine, { name: 'Görünümüm ' + (mine.length + 1), v: pick(E(), look()) }]); lookBase = null; build(); toast('Görünüm bu tarayıcıya kaydedildi.'); }, undefined, { act: 1 }), lookAt > PRESETS.length && chip('Bu görünümü sil', () => { store.set('looks', mine.filter((_, j) => j !== lookAt - PRESETS.length - 1)); lookBase = null; build(); }, undefined, { act: 1 }));
+  const chipsL = () => chips(chip('Görünüm olarak kaydet', () => { store.set('looks', [...mine, { name: 'Görünümüm ' + (mine.length + 1), v: gradeOf(bake2(E())) }]); lookBase = null; build(); toast('Görünüm bu tarayıcıya kaydedildi.'); }, undefined, { act: 1 }), lookAt > PRESETS.length && chip('Bu görünümü sil', () => { store.set('looks', mine.filter((_, j) => j !== lookAt - PRESETS.length - 1)); lookBase = null; build(); }, undefined, { act: 1 }));
   chipsL(); const jobs = all.map((_, i) => i).filter(i => !B.img[i]), run = () => { if (tool !== 'looks' || lookBase !== B || pro || !tiny || !jobs.length) return; const i = jobs.shift(); B.img[i] = small(cur, i ? withLook(b, all[i].v) : b, 170, tiny); dial.img(i, B.img[i]); requestAnimationFrame(run); }; requestAnimationFrame(run);
 }
 function dHist() {
   const n = cur.hist.length; dial.use({ id: 'hist' + cur.id, wheel: true, name: 'Adım', start: cur.hi, items: cur.hist.map(h => ({ name: h.label })), text: i => `${i + 1} / ${n}`, go: i => { cur.hi = i; cur.edit = JSON.parse(cur.hist[i].s); if (!mask()) maskId = null; spotId = null; live(); }, end: after });
   chips(chip('İlk hâl', () => go(0), undefined, { act: 1 }), chip('Son hâl', () => go(n - 1), undefined, { act: 1 }), el('span', { textContent: 'Kadranı çevir, adımlar arasında gez' }));
 }
-const toggleFull = () => { pro = !pro; store.set('pro2', pro); panel.scrollTop = 0; hush(); flag('bare', false); lookBase = null; build(); touch(); look2(); };
+const toggleFull = () => { if (ref) { setRef0(null); split = null; } pro = !pro; store.set(docked ? 'pro2' : 'pro3', pro); if (pro && ['looks', 'hist'].includes(tool) && !docked) tool = 'edit'; panel.scrollTop = 0; hush(); flag('bare', false); lookBase = null; layout(); sizeUp(); build(); touch(); look2(); };
 const toggleDesk = () => { desk = !desk; store.set('desk', desk); press('#desk', desk); view.fit = true; view.px = view.py = 0; layout(); touch(); };
 
 /* ---------- Obi ---------- */
 const obi = createObi($('#obib')); let obiOn = store.get('obi', true), warn = null, doneT = 0, lookT = 0;
 function mood() { if (obiOn) obi.state(!$('#busy').hidden || $('#xgo').disabled ? 'work' : doneT ? 'done' : warn ? 'warn' : 'idle'); }
 function speak(text, ...acts) { if (!obiOn) return; const s = $('#say'); s.replaceChildren(el('p', { textContent: text }), el('div', {}, ...acts.map(([t, f], i) => el('button', { textContent: t, className: i ? '' : 'main', onclick: () => { s.hidden = true; f?.(); } })))); s.hidden = false; }
-function hush() { clearTimeout(lookT); if (warn) { warn = null; $('#say').hidden = true; mood(); if (cur && src) drawOverlay(); } }
+function hush() { clearTimeout(lookT); $('#obit').hidden = true; if (warn) { warn = null; $('#say').hidden = true; mood(); if (cur && src) drawOverlay(); } }
 function meter() { let n = 0, t = 0; lastHist[3].forEach((v, i) => { n += v; t += v * i; }); obi.light(t / n / 255); }
 const pct = v => '%' + (v * 100).toLocaleString('tr-TR', { maximumFractionDigits: v < .1 ? 1 : 0 });
 function look2() { clearTimeout(lookT); if (obiOn) lookT = setTimeout(inspect, 900); }
@@ -320,81 +336,73 @@ function inspect() {
   const shot = o => eng.read(eng.render(tiny, { ...e, ...o }, { w, h, set: 'thumb' })), base = eng.read(eng.render(tiny, beforeOf(e), { w, h, set: 'thumb' }));
   const a = advise(shot, e, base, !!src.hdr, cur.mute), calm = cur.calm; cur.calm = false; if (!a) return hush();
   if (calm) return; // kendi önerisinin ardından hemen yeniden konuşmaz
-  const p = cur, skip = () => { p.mute = { ...p.mute, [a.kind]: 1 }; persist(p); hush(); }; warn = { ...a, box: where(shot({}), w, h, a.kind) }; mood(); drawOverlay();
+  const p = cur, skip = () => { p.mute = { ...p.mute, [a.kind]: 1 }; persist(p); hush(); }; warn = { ...a, box: where(shot({}), w, h, a.kind) }; mood(); drawOverlay(); setTimeout(() => { if (suiteOn() && warn) { $('#say').hidden = true; $('#obit').textContent = `${a.kind === 'hi' ? 'Parlaklarda kayıp' : 'Gölgelerde kayıp'}: ${pct(a.share)}`; $('#obit').hidden = false; drawOverlay(); } });
   if (!a.fix) return speak('Bu alan tamamen yanmış, ayrıntı kalmamış.', ['Tamam', skip]);
   const [key, v] = Object.entries(a.fix)[0], n = { hi: 'Parlak alanları', bl: 'Siyahları', sh: 'Gölgeleri' }[key];
-  speak(`${n} ${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} yaparsam kayıp ${pct(a.share)} yerine ${pct(a.left)} olur.`, ['Uygula', () => { hush(); p.calm = true; E()[key] = v; touch(); refresh(); commit('Obi: ' + n.replace(/[ıi]$/, '').replace(/ları?$/, 'lar')); }], ['Geç', skip]);
+  speak(`${n} ${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} yaparsam kayıp ${pct(a.share)} yerine ${pct(a.left)} olur.`, ['Uygula', () => { hush(); p.calm = true; E()[key] = v; touch(); refresh(); commit('Işık önerisi: ' + n.replace(/[ıi]$/, '').replace(/ları?$/, 'lar')); }], ['Geç', skip]);
 }
 function showObi(on) { obiOn = on; store.set('obi', on); $('#obi').hidden = !on; $('#obion').checked = on; if (!on) { warn = null; $('#say').hidden = true; if (cur && src) drawOverlay(); } else { mood(); look2(); } }
-$('#obib').onclick = () => { if (!$('#say').hidden) { if (!warn) $('#say').hidden = true; return; } speak(cur ? 'Işığı izliyorum. Ayrıntı kaybolursa yerini gösteririm.' : 'Bir fotoğraf ekle, ışığına birlikte bakalım.', ['Yeniden ölç', () => { if (cur) { cur.mute = null; persist(cur); inspect(); if (!warn) speak('Baktım, belirgin bir ışık kaybı yok.', ['Tamam']); } }], ['Obi’yi gizle', () => { showObi(false); toast('Obi gizlendi. Yardım penceresinden geri çağırabilirsin.', 'Geri al', () => showObi(true)); }]); };
+$('#obit').onclick = () => $('#obib').click();
+$('#obib').onclick = () => { if (suiteOn() && warn) { $('#say').hidden = !$('#say').hidden; return drawOverlay(); } if (!$('#say').hidden) { if (!warn) $('#say').hidden = true; return; } speak(cur ? 'Işığı izliyorum. Ayrıntı kaybolursa yerini gösteririm.' : 'Bir fotoğraf ekle, ışığına birlikte bakalım.', ['Yeniden ölç', () => { if (cur) { cur.mute = null; persist(cur); inspect(); if (!warn) speak('Baktım, belirgin bir ışık kaybı yok.', ['Tamam']); } }], ['Obi’yi gizle', () => { showObi(false); toast('Obi gizlendi. Yardım penceresinden geri çağırabilirsin.', 'Geri al', () => showObi(true)); }]); };
 $('#obion').onchange = e => showObi(e.target.checked);
 
 /* Düzenle */
 function pEdit() {
-  if (docked) { const t = el('div', { className: 'tabs' }, ...['Işık', 'Renk', 'Eğri', 'Renk karıştırıcı', 'Renk derecelendirme', 'Efektler', 'Detay', 'Optik'].map(n => chip({ 'Renk karıştırıcı': 'Karışım', 'Renk derecelendirme': 'Çemberler' }[n] || n, () => { sec = n; build(); $('.tabs [aria-pressed=true]').scrollIntoView({ inline: 'center', block: 'nearest' }); }, sec === n))); panel.append(t); }
+  if (docked) { const t = el('div', { className: 'tabs' }, ...['Işık', 'Renk', 'Çarklar', 'Eğri', 'Renk karıştırıcı', 'Renk derecelendirme', 'Efektler', 'Detay', 'Optik'].map(n => chip({ 'Renk karıştırıcı': 'Karışım', 'Renk derecelendirme': 'Log' }[n] || n, () => { sec = n; build(); $('.tabs [aria-pressed=true]').scrollIntoView({ inline: 'center', block: 'nearest' }); }, sec === n))); panel.append(t); }
   section('Işık', b => {
-    btns(b, ['Otomatik ayarla', auto]);
-    P(b, 'Pozlama', 'exp', -5, 5, { step: .05 }); P(b, 'Kontrast', 'con'); P(b, 'Parlak alanlar', 'hi'); P(b, 'Gölgeler', 'sh'); P(b, 'Beyazlar', 'wh'); P(b, 'Siyahlar', 'bl');
+    btns(b, ['Otomatik ayarla', () => auto()]);
+    P(b, 'Pozlama', 'exp', -5, 5, { step: .05 }); P(b, 'Kontrast', 'con'); P(b, 'Parlaklar', 'hi'); P(b, 'Gölgeler', 'sh'); P(b, 'Beyazlar', 'wh'); P(b, 'Siyahlar', 'bl');
   });
   section('Renk', b => {
     btns(b, ['Griyi seç', pickGray, wbPick], ['Siyah beyaz', () => { E().bw = !E().bw; touch(); commit('Siyah beyaz'); build(); }, E().bw]);
     P(b, 'Sıcaklık', 'temp', -100, 100, { track: T_TEMP }); P(b, 'Ton', 'tint', -100, 100, { track: T_TINT }); P(b, 'Canlılık', 'vib', -100, 100, { track: T_SAT }); P(b, 'Doygunluk', 'sat', -100, 100, { track: T_SAT });
   });
-  section('Eğri', pCurve); section('Renk karıştırıcı', pMix); section('Renk derecelendirme', pGrade);
+  section('Çarklar', b => suite.wheelsIn(b, 'prim', docked));
+  section('Eğri', pCurve); section('Renk karıştırıcı', pMix); section('Renk derecelendirme', b => { suite.wheelsIn(b, 'log', docked); slider(b, 'Denge', -100, 100, () => E().grade.bal, v => E().grade.bal = v); });
   section('Efektler', b => { P(b, 'Doku', 'tex'); P(b, 'Netlik', 'cla'); P(b, 'Pus giderme', 'deh'); P(b, 'Kenar karartma', 'vig'); P(b, 'Orta nokta', 'vmid', 0); P(b, 'Yumuşaklık', 'vfea', 0); P(b, 'Gren', 'grain', 0); P(b, 'Gren boyutu', 'gsize', 0); });
   section('Detay', b => { P(b, 'Keskinlik', 'sharp', 0, 150); P(b, 'Yarıçap', 'srad', .5, 3, { step: .1 }); P(b, 'Kenar maskesi', 'smask', 0); P(b, 'Işık gürültüsü', 'nrl', 0); P(b, 'Renk gürültüsü', 'nrc', 0); b.append(el('p', { className: 'hint', textContent: 'Keskinliği %100 yakınlaştırmada değerlendir.' })); });
   section('Optik', b => { P(b, 'Bozulma', 'dist'); P(b, 'Dikey perspektif', 'pv'); P(b, 'Yatay perspektif', 'ph'); P(b, 'Renk saçağı', 'ca'); });
 }
 const lin = v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4, genc = v => v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055;
-function auto() {
+function auto(quiet) {
   const d = cur.small.getContext('2d').getImageData(0, 0, cur.small.width, cur.small.height).data, L = [];
   for (let i = 0; i < d.length; i += 16) L.push(.2126 * lin(d[i]) + .7152 * lin(d[i + 1]) + .0722 * lin(d[i + 2])); L.sort((a, b) => a - b);
   const q = p => Math.max(1e-4, L[Math.floor(p * (L.length - 1))]), ev = clamp(Math.log2(.18 / q(.5)) * .5, -1.2, 1.5), g = p => genc(Math.min(1, q(p) * 2 ** ev)), R = Math.round;
   Object.assign(E(), { exp: +ev.toFixed(2), con: 8, hi: -R(clamp((g(.95) - .7) * 120, 0, 50)), sh: R(clamp((.3 - g(.2)) * 130, 0, 45)), wh: R(clamp((.96 - g(.995)) * 160, -30, 60)), bl: -R(clamp((g(.005) - .02) * 320, -10, 60)), vib: 14 });
-  touch(); refresh(); commit('Otomatik ayar');
+  if (quiet === true) return; touch(); refresh(); commit('Otomatik ayar');
 }
-let curveEl = null, curveCh = 'm', curveHot = -1;
+const T = () => suite.node() || E(); let curveEl = null, curveCh = 'm', curveHot = -1;
 function pCurve(b) {
   btns(b, ...[['m', 'RGB'], ['r', 'Kırmızı'], ['g', 'Yeşil'], ['b', 'Mavi']].map(([k, t]) => [t, () => { curveCh = k; build(); }, curveCh === k]));
   const c = curveEl = attr(el('canvas', { id: 'curve' }), { 'aria-label': 'Ton eğrisi' }); b.append(c, el('p', { className: 'hint', textContent: 'Tıkla: nokta ekle. Çift tıkla: noktayı sil.' }));
-  const pts = () => E().curve[curveCh], at = e => { const r = c.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width, 0, 1), clamp(1 - (e.clientY - r.top) / r.height, 0, 1)]; };
+  const pts = () => T().curve[curveCh], at = e => { const r = c.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width, 0, 1), clamp(1 - (e.clientY - r.top) / r.height, 0, 1)]; };
   const near = e => { const r = c.getBoundingClientRect(), [x, y] = at(e); let bi = -1, bd = e.pointerType === 'touch' ? 26 : 13; pts().forEach((p, i) => { const d = Math.hypot((p[0] - x) * r.width, (p[1] - y) * r.height); if (d < bd) { bd = d; bi = i; } }); return bi; };
   let on = false;
   c.onpointerdown = e => { c.setPointerCapture(e.pointerId); on = true; curveHot = near(e); if (curveHot < 0 && pts().length < 14) { const p = at(e); pts().push(p); pts().sort((a, b) => a[0] - b[0]); curveHot = pts().indexOf(p); } c.onpointermove(e); };
   c.onpointermove = e => { if (!on || curveHot < 0) return; const p = pts(), i = curveHot, [x, y] = at(e); p[i] = [clamp(x, i ? p[i - 1][0] + .01 : 0, i < p.length - 1 ? p[i + 1][0] - .01 : 1), y]; drag(); touch(); drawCurve(); };
-  c.onpointerup = c.onpointercancel = () => { if (on) { on = false; curveHot = -1; commit('Eğri'); drawCurve(); } };
-  c.ondblclick = e => { const i = near(e), p = pts(); if (i > 0 && i < p.length - 1) p.splice(i, 1); else if (i >= 0) p[i] = i ? [1, 1] : [0, 0]; touch(); drawCurve(); commit('Eğri'); };
+  c.onpointerup = c.onpointercancel = () => { if (on) { on = false; curveHot = -1; commit(curveName()); drawCurve(); } };
+  c.ondblclick = e => { const i = near(e), p = pts(); if (i > 0 && i < p.length - 1) p.splice(i, 1); else if (i >= 0) p[i] = i ? [1, 1] : [0, 0]; touch(); drawCurve(); commit(curveName()); };
   refreshers.push(drawCurve);
-  btns(b, ...[['Doğrusal', [[0, 0], [1, 1]]], ['Hafif S', [[0, 0], [.25, .2], [.75, .81], [1, 1]]], ['Mat', [[0, .1], [.25, .25], [1, .95]]]].map(([t, v]) => [t, () => { E().curve[curveCh] = clone(v); touch(); commit('Eğri: ' + t); drawCurve(); }]));
+  const same = v => JSON.stringify(T().curve[curveCh]) === JSON.stringify(v), PR = [['Doğrusal', [[0, 0], [1, 1]]], ['Hafif S', [[0, 0], [.25, .2], [.75, .81], [1, 1]]], ['Mat', [[0, .1], [.25, .25], [1, .95]]]], pb = btns(b, ...PR.map(([t, v]) => [t, () => { T().curve[curveCh] = clone(v); touch(); commit('Eğri: ' + t); drawCurve(); }, same(v)])); marksC = () => [...pb.children].forEach((x, i) => attr(x, { 'aria-pressed': same(PR[i][1]) }));
 }
-function drawCurve() {
-  if (!curveEl?.clientWidth) return; const [g, w, h] = ctx(curveEl), pts = E().curve[curveCh], col = { m: '#f5f5f5', r: '#ff7b7b', g: '#7fdc8b', b: '#8fb0ff' }[curveCh];
-  if (lastHist) area(g, lastHist[{ m: 3, r: 0, g: 1, b: 2 }[curveCh]], w, h, '#14473f');
-  g.strokeStyle = '#2c6b60'; g.lineWidth = 1; g.beginPath(); for (let i = 1; i < 4; i++) { g.moveTo(w * i / 4, 0); g.lineTo(w * i / 4, h); g.moveTo(0, h * i / 4); g.lineTo(w, h * i / 4); } g.moveTo(0, h); g.lineTo(w, 0); g.stroke();
+const curveName = () => 'Eğri: ' + { m: 'RGB', r: 'Kırmızı', g: 'Yeşil', b: 'Mavi' }[curveCh] + `, ${T().curve[curveCh].length} nokta`;
+let marksC = null; function drawCurve() {
+  if (curveEl?.isConnected) marksC?.();
+  if (!curveEl?.clientWidth) return; const [g, w, h] = ctx(curveEl), pts = T().curve[curveCh], col = { m: '#f5f5f5', r: '#ff7b7b', g: '#7fdc8b', b: '#8fb0ff' }[curveCh];
+  if (lastHist) area(g, lastHist[{ m: 3, r: 0, g: 1, b: 2 }[curveCh]], w, h, '#2b2b2b');
+  g.strokeStyle = '#3c3c3c'; g.lineWidth = 1; g.beginPath(); for (let i = 1; i < 4; i++) { g.moveTo(w * i / 4, 0); g.lineTo(w * i / 4, h); g.moveTo(0, h * i / 4); g.lineTo(w, h * i / 4); } g.moveTo(0, h); g.lineTo(w, 0); g.stroke();
   const f = curveFn(pts); g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); for (let x = 0; x <= w; x += 2) g.lineTo(x, h - f(x / w) * h); g.stroke();
-  for (const [i, p] of pts.entries()) { g.beginPath(); g.arc(p[0] * w, h - p[1] * h, 5, 0, 7); g.fillStyle = i === curveHot ? '#ff5c9e' : col; g.fill(); g.strokeStyle = '#04211f'; g.stroke(); }
+  for (const [i, p] of pts.entries()) { g.beginPath(); g.arc(p[0] * w, h - p[1] * h, 5, 0, 7); g.fillStyle = i === curveHot ? '#8dffcf' : col; g.fill(); g.strokeStyle = '#000'; g.stroke(); }
 }
 const COL = [['Kırmızı', '#d9534f'], ['Turuncu', '#e0893a'], ['Sarı', '#d9c53a'], ['Yeşil', '#58a84e'], ['Turkuaz', '#3fb3ad'], ['Mavi', '#4a7fd6'], ['Mor', '#8d62cf'], ['Macenta', '#cc55a5']]; let mixK = 's';
 function pMix(b) {
   btns(b, ...[['h', 'Ton'], ['s', 'Doygunluk'], ['l', 'Parlaklık']].map(([k, t]) => [t, () => { mixK = k; build(); }, mixK === k]));
   if (E().bw && mixK !== 'l') b.append(el('p', { className: 'hint', textContent: 'Siyah beyazda yalnız Parlaklık etkilidir.' }));
+  mixRows(b, mixK);
+}
+function mixRows(b, mixK) {
   COL.forEach(([n, c], i) => slider(b, n, -100, 100, () => E().mix[mixK][i], v => E().mix[mixK][i] = v, { track: `linear-gradient(90deg,${mixK === 'h' ? `${COL[(i + 7) % 8][1]},${c},${COL[(i + 1) % 8][1]}` : mixK === 's' ? `#8a8a8a,${c}` : `#1c1c1c,${c},#f0f0f0`})` }));
 }
-function pGrade(b) {
-  const w = el('div', { className: 'wheels' }); b.append(w);
-  for (const [k, t] of [['s', 'Gölgeler'], ['m', 'Orta tonlar'], ['h', 'Parlaklar']]) {
-    const dot = el('i'), c = attr(el('div', { className: 'wh', tabIndex: 0 }, dot), { role: 'application', 'aria-label': t + ' renk çemberi. Oklarla ayarla.' }), g = () => E().grade[k];
-    const show = () => { const [h, s] = g(), a = h * Math.PI / 180; dot.style.left = 50 + Math.cos(a) * s * .46 + '%'; dot.style.top = 50 - Math.sin(a) * s * .46 + '%'; c.setAttribute('aria-valuetext', `Ton ${h}, doygunluk ${s}`); };
-    const set = (h, s) => { g()[0] = Math.round((h + 360) % 360); g()[1] = Math.round(clamp(s, 0, 100)); show(); drag(); touch(); }; let on = false;
-    const mv = e => { if (!on) return; const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = .5 - (e.clientY - r.top) / r.height; set(Math.atan2(y, x) * 180 / Math.PI, Math.hypot(x, y) / .46 * 100); };
-    c.onpointerdown = e => { on = true; c.setPointerCapture(e.pointerId); mv(e); }; c.onpointermove = mv; c.onpointerup = c.onpointercancel = () => { on = false; commit(t + ' rengi'); }; c.ondblclick = () => { set(0, 0); commit(t + ' rengi'); };
-    c.onkeydown = e => { const d = { ArrowLeft: [5, 0], ArrowRight: [-5, 0], ArrowUp: [0, 4], ArrowDown: [0, -4] }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); set(g()[0] + d[0], g()[1] + d[1]); commit(t + ' rengi'); } };
-    refreshers.push(show); show(); w.append(el('div', {}, t, c));
-  }
-  for (const [k, t] of [['s', 'Gölge ışığı'], ['m', 'Orta ışığı'], ['h', 'Parlak ışığı']]) slider(b, t, -100, 100, () => E().grade[k][2], v => E().grade[k][2] = v);
-  slider(b, 'Denge', -100, 100, () => E().grade.bal, v => E().grade.bal = v);
-}
-
 /* Kırp */
 const RAT = [['Serbest', 0], ['Özgün', -1], ['1:1', 1], ['4:5', .8], ['5:7', 5 / 7], ['2:3', 2 / 3], ['3:2', 1.5], ['4:3', 4 / 3], ['16:9', 16 / 9], ['9:16', 9 / 16]];
 const kRatio = () => { if (!ratio) return 0; const m = map(); return (ratio < 0 ? m.Rw / m.Rh : ratio) * m.Rh / m.Rw; };
@@ -402,20 +410,20 @@ function applyRatio() { const k = kRatio(); if (!k) return; const c = E().crop, 
 function turn(n) { const e = E(); for (let i = 0; i < n; i++) { const c = e.crop; e.crop = { x: 1 - c.y - c.h, y: c.x, w: c.h, h: c.w }; e.rot = (e.rot + 1) % 4; [e.fx, e.fy] = [e.fy, e.fx]; [e.pv, e.ph] = [e.ph, -e.pv]; } if (ratio) applyRatio(); touch(); commit('Döndür'); drawOverlay(); }
 function flip(ax) { const e = E(), c = e.crop; e.ang = -e.ang; if (ax) { e.fy = !e.fy; c.y = 1 - c.y - c.h; e.pv = -e.pv; } else { e.fx = !e.fx; c.x = 1 - c.x - c.w; e.ph = -e.ph; } touch(); commit('Aynala'); refresh(); }
 function cropReset() { Object.assign(E(), { crop: geom().crop, ang: 0, rot: 0, fx: false, fy: false }); ratio = 0; touch(); commit('Kırpma sıfırlandı'); build(); }
-function pCrop() {
-  panel.append(el('h3', { textContent: 'Oran' })); btns(panel, ...RAT.map(([t, v]) => [t, () => { ratio = v; applyRatio(); touch(); commit('Oran ' + t); build(); }, ratio === v]));
-  panel.append(el('h3', { textContent: 'Yön' })); P(panel, 'Açı', 'ang', -45, 45, { step: .1, def: 0 });
-  btns(panel, ['90° sola', () => turn(3)], ['90° sağa', () => turn(1)], ['Yatay aynala', () => flip(0)], ['Dikey aynala', () => flip(1)]);
-  panel.append(el('p', { className: 'hint', textContent: 'Köşeleri çek, çerçeveyi içinden tutup taşı. Kırpma geri alınabilir; özgün kare değişmez.' }));
-  btns(panel, ['Kırpmayı sıfırla', cropReset], ['Tamam', () => setTool('edit')]);
+function pCrop(a = panel, b = panel) {
+  if (a === panel) panel.append(el('h3', { textContent: 'Oran' })); btns(a, ...RAT.map(([t, v]) => [t, () => { ratio = v; applyRatio(); touch(); commit('Oran ' + t); build(); }, ratio === v]));
+  if (b === panel) panel.append(el('h3', { textContent: 'Yön' })); P(b, 'Açı', 'ang', -45, 45, { step: .1, def: 0 }); P(b, 'Dikey perspektif', 'pv'); P(b, 'Yatay perspektif', 'ph');
+  btns(b, ['90° sola', () => turn(3)], ['90° sağa', () => turn(1)], ['Yatay aynala', () => flip(0)], ['Dikey aynala', () => flip(1)]);
+  a.append(el('p', { className: 'hint', textContent: 'Köşeleri çek, çerçeveyi içinden tutup taşı. Kırpma geri alınabilir; özgün kare değişmez.' }));
+  btns(a, ['Kırpmayı sıfırla', cropReset], ['Tamam', () => setTool('edit')]);
 }
 
 /* Rötuş */
-function pHeal() {
-  btns(panel, ['İyileştir', () => { heal.clone = false; build(); }, !heal.clone], ['Klonla', () => { heal.clone = true; build(); }, heal.clone]);
-  slider(panel, 'Boyut', .3, 12, () => heal.r, v => { heal.r = v; const s = E().spots.find(x => x.id === spotId); if (s) { s.r = v / 100; touch(); } }, { step: .1, def: 2.5, local: true }).lastChild.previousSibling.addEventListener('change', () => spotId && commit('Rötuş boyutu'));
-  panel.append(el('p', { className: 'hint', textContent: 'Lekeye tıkla. Kesik çizgili daire kaynağı gösterir; sürükleyerek başka yerden al. Seçili noktayı Delete ile sil.' }));
-  if (E().spots.length) btns(panel, ['Seçileni sil', delSpot], [`Tümünü sil (${E().spots.length})`, clearSpots]);
+function pHeal(p = panel) {
+  btns(p, ['İyileştir', () => { heal.clone = false; build(); }, !heal.clone], ['Klonla', () => { heal.clone = true; build(); }, heal.clone]);
+  slider(p, 'Boyut', .3, 12, () => heal.r, v => { heal.r = v; const s = E().spots.find(x => x.id === spotId); if (s) { s.r = v / 100; touch(); } }, { step: .1, def: 2.5, local: true }).lastChild.previousSibling.addEventListener('change', () => spotId && commit('Rötuş boyutu'));
+  p.append(el('p', { className: 'hint', textContent: 'Lekeye tıkla. Kesik çizgili daire kaynağı gösterir; sürükleyerek başka yerden al. Seçili noktayı Delete ile sil.' }));
+  if (E().spots.length) btns(p, ['Seçileni sil', delSpot], [`Tümünü sil (${E().spots.length})`, clearSpots]);
 }
 function clearSpots() { E().spots = []; spotId = null; touch(); commit('Rötuşlar silindi'); build(); }
 function delSpot() { if (!spotId) return; E().spots = E().spots.filter(s => s.id !== spotId); spotId = null; touch(); commit('Rötuş silindi'); build(); }
@@ -431,40 +439,98 @@ function findSource(x, y, r) {
 }
 
 /* Maske */
-const MN = { brush: 'Fırça', linear: 'Doğrusal geçiş', radial: 'Radyal geçiş' };
-function addMask(k) { const e = E(); if (e.masks.length >= 8) return toast('En çok 8 maske eklenebilir.'); if (k === 'brush') { const n = newMask('brush'); n.exp = .5; e.masks.push(n); maskId = n.id; brush.erase = false; commit('Fırça maskesi'); } else { pending = k; maskId = null; } build(); touch(); }
+const MN = { brush: 'Fırça', linear: 'Doğrusal geçiş', radial: 'Radyal geçiş', key: 'Renk aralığı' }, paints = m => !!m && (m.type === 'brush' || m.type === 'ai' && brush.on && m.mat !== 'depth');
+const maskName = (m, i, short) => (m.type === 'ai' ? KIND[m.kind] || 'Nesne' : MN[m.type]) + (m.inv ? ' dışı' : '') + (m.key && m.type !== 'key' ? ', renkle' : '');
+function addMask(k) { const e = E(); if (e.masks.length >= 8) return toast('En çok 8 maske eklenebilir.'); if (k === 'brush') { const n = newMask('brush'); n.exp = .5; e.masks.push(n); suite.bind(n); maskId = n.id; brush.erase = false; commit('Fırça maskesi'); } else if (KIND[k]) return aiMask(k); else { pending = pending === k ? null : k; maskId = null; } build(); touch(); }
 function pMask() {
   const e = E(), m = mask();
   panel.append(el('h3', { textContent: 'Yeni maske' }));
-  btns(panel, ...Object.entries(MN).map(([k, t]) => [t, () => addMask(k), pending === k]));
+  btns(panel, ...Object.entries({ ...MN, touch: 'Nesne', ...KIND }).map(([k, t]) => [t, () => addMask(k), pending === k]));
   if (pending) panel.append(el('p', { className: 'hint', textContent: pending === 'linear' ? 'Fotoğrafta etkinin başlayacağı yerden biteceği yere sürükle.' : 'Fotoğrafta merkezden dışa doğru sürükle.' }));
   else if (!e.masks.length) panel.append(el('p', { className: 'hint', textContent: 'Maske, ayarı yalnız seçtiğin alana uygular: gökyüzünü koyult, yüzü aydınlat.' }));
-  if (e.masks.length) panel.append(el('div', { className: 'list' }, ...e.masks.map((k, i) => el('div', {}, attr(el('button', { className: 'g', textContent: `${i + 1}. ${MN[k.type]}`, onclick: () => { maskId = maskId === k.id ? null : k.id; pending = null; build(); touch(); } }), { 'aria-pressed': k.id === maskId }), el('button', { textContent: 'Sil', onclick: () => delMask(k.id) })))));
+  if (e.masks.length) panel.append(el('div', { className: 'list' }, ...e.masks.map((k, i) => el('div', {}, attr(el('button', { className: 'g', textContent: `${i + 1}. ${maskName(k, i)}`, onclick: () => { maskId = maskId === k.id ? null : k.id; pending = null; build(); touch(); } }), { 'aria-pressed': k.id === maskId }), el('button', { textContent: 'Sil', onclick: () => delMask(k.id) })))));
   if (!m) return;
   const L = (t, k, a = -100, b = 100, o) => slider(panel, t, a, b, () => mask()?.[k], v => mask()[k] = v, o);
-  if (m.type === 'brush') { panel.append(el('h3', { textContent: 'Fırça' })); btns(panel, ['Boya', () => { brush.erase = false; build(); }, !brush.erase], ['Sil', () => { brush.erase = true; build(); }, brush.erase]); slider(panel, 'Boyut', .5, 30, () => brush.r, v => brush.r = v, { step: .5, def: 6, local: true }); slider(panel, 'Yumuşaklık', 0, 100, () => brush.soft, v => brush.soft = v, { def: 60, local: true }); }
+  if (paints(m)) { panel.append(el('h3', { textContent: 'Fırça' })); btns(panel, ['Boya', () => { brush.erase = false; build(); }, !brush.erase], ['Sil', () => { brush.erase = true; build(); }, brush.erase]); slider(panel, 'Boyut', .5, 30, () => brush.r, v => brush.r = v, { step: .5, def: 6, local: true }); slider(panel, 'Yumuşaklık', 0, 100, () => brush.soft, v => brush.soft = v, { def: 60, local: true }); }
   if (m.type === 'radial') L('Yumuşaklık', 'fea', 0, 100, { def: 50 });
-  check(panel, 'Maskeyi kırmızı göster', () => maskShow, v => { maskShow = v; touch(); }); check(panel, 'Tersine çevir', () => mask()?.inv, v => { mask().inv = v; touch(); commit('Maske ters'); });
+  check(panel, 'Maskeyi kırmızı göster', () => shown >= 0, v => { shown = v ? 0 : -1; touch(); }); check(panel, 'Tersine çevir', () => mask()?.inv, v => { mask().inv = v; touch(); commit('Maske ters'); });
   panel.append(el('h3', { textContent: 'Bu alandaki ayar' }));
   L('Pozlama', 'exp', -4, 4, { step: .05 }); L('Kontrast', 'con'); L('Parlak alanlar', 'hi'); L('Gölgeler', 'sh'); L('Sıcaklık', 'temp', -100, 100, { track: T_TEMP }); L('Ton', 'tint', -100, 100, { track: T_TINT }); L('Doygunluk', 'sat', -100, 100, { track: T_SAT }); L('Doku', 'tex'); L('Netlik', 'cla'); L('Pus giderme', 'deh');
   panel.append(el('h3', { textContent: 'Yalnız şu parlaklık aralığı' })); L('En koyu', 'lo', 0, 100); L('En açık', 'hi2', 0, 100, { def: 100 });
 }
 function delMask(id) { E().masks = E().masks.filter(m => m.id !== id); if (maskId === id) maskId = null; touch(); commit('Maske silindi'); build(); }
 
+/* Yapay zekâ maskeleri: model küçük bir kopyaya bakar, maske özgün karenin koordinatlarında saklanır. */
+const aiMem = new WeakMap();
+function aiFor(p) {
+  const rot = p.edit.rot, k = 'r' + rot, mem = aiMem.get(p) || {}; aiMem.set(p, mem); if (mem[k]) return mem[k];
+  const e = { ...fresh(), rot }, m = mapper(e, src.w, src.h), q = Math.min(1, 1536 / Math.max(m.w, m.h)), pic = eng.toCanvas(eng.render(src, e, { w: Math.round(m.w * q), h: Math.round(m.h * q), set: 'thumb' }));
+  const ai = createAI(pic, {}, s => busy(s.down !== undefined ? `Model iniyor: %${Math.round(s.down * 100)} (${Math.round(s.mb)} MB, yalnız ilk kullanımda)` : aiStep, cancelAI));
+  // Karede elle yapılan 90° dönüşü geri al.
+  const back = r => { if (!r || !rot) return r; const w = rot % 2 ? r.h : r.w, h = rot % 2 ? r.w : r.h, o = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [a, b] = m.inv((x + .5) / w, (y + .5) / h); o[y * w + x] = r.data[clamp(Math.floor(b * r.h), 0, r.h - 1) * r.w + clamp(Math.floor(a * r.w), 0, r.w - 1)]; } return { ...r, w, h, data: o }; };
+  return mem[k] = { matte: async t => back(await ai.matte(t)), touch: async pts => back(await ai.touch(pts.map(([u, v, no]) => [...m.inv(u, v), no]))), lum: (w, h) => { const l = rot % 2 ? ai.lum(h, w) : ai.lum(w, h); return rot ? back({ w: rot % 2 ? h : w, h: rot % 2 ? w : h, data: l.map(v => v * 255) }).data.map(v => v / 255) : l; } };
+}
+let aiBusy = false, flashT = 0;
+let aiStep = ''; const aiSay = t => { aiStep = t; busy(t, cancelAI); };
+async function aiRun(f, t) { if (aiBusy) return toast('Önceki seçim sürüyor.'); const p = cur; aiBusy = true; aiSay(t); try { const r = await f(aiFor(p)); if (cur !== p) return; return r ?? null; } catch (e) { if (e.message === 'iptal') { toast('İptal edildi.'); return; } console.warn('YZ:', e); toast(/indirilemedi|fetch|network/i.test(e.message) ? 'Model indirilemedi. Bağlantını denetleyip yeniden dene.' : 'Yapay zekâ bu tarayıcıda çalışamadı.'); } finally { aiBusy = false; busy(); } }
+const flash = () => { const v = shown = 1; if (suiteOn()) build(); touch(); clearTimeout(flashT); flashT = setTimeout(() => { if (shown === v) { shown = -1; touch(); if (suiteOn()) build(); } }, 1600); };
+const putMat = (kind, r) => { const mat = kind === 'depth' ? 'depth' : uid(); cur.mats[mat] = { w: r.w, h: r.h, data: r.data }; return Object.assign(newMask('ai'), { kind, mat }, kind === 'depth' ? { d0: 0, d1: 35, ds: 15 } : {}); };
+async function aiMask(kind) {
+  if (E().masks.length >= 8) return toast('En çok 8 maske eklenebilir.'); pending = null; const r = await aiRun(ai => ai.matte(kind), KIND[kind] + ' aranıyor…'); if (r === undefined) return; if (!r) return toast(`Bu karede ${{ sky: 'gökyüzü', subject: 'belirgin bir konu', person: 'kişi', skin: 'cilt', hair: 'saç', clothes: 'giysi' }[kind]} bulunamadı.`);
+  const m = putMat(kind, r); E().masks.push(m); suite.bind(m); maskId = m.id; brush.on = false; commit(KIND[kind] + ' maskesi'); if (suiteOn()) suite.setPal('mask'); else build(); flash();
+}
+async function aiTouch(u, v, how) {
+  const m = mask(), no = how === 'touch-' ? 1 : 0, own = how !== 'touch' && m?.clicks, pts = own ? [...m.clicks, [u, v, no]] : [[u, v, 0]];
+  const r = await aiRun(ai => ai.touch(pts), 'Nesne ayrılıyor…'); if (!r) return; if (!r.data.some(x => x > 127)) return toast('Burada ayrılabilir bir nesne bulunamadı. Nesnenin ortasına tıkla.');
+  if (how === 'touch' || !m) { if (E().masks.length >= 8) return toast('En çok 8 maske eklenebilir.'); const n = Object.assign(putMat('object', r), { clicks: pts }); E().masks.push(n); suite.bind(n); maskId = n.id; } else { const id = uid(); if (own) m.clicks = pts; cur.mats[id] = own ? { w: r.w, h: r.h, data: r.data } : join(cur.mats[m.mat], r, no); m.mat = id; }
+  pending = how === 'touch' ? null : how; commit(how === 'touch-' ? 'Nesne çıkarıldı' : 'Nesne maskesi'); if (suiteOn()) suite.setPal('mask'); else build(); flash();
+}
+// Sahneyi bölgelere ayırır, her bölgenin ışığını ölçer ve ölçüme göre düzenlenebilir maskeler kurar.
+async function aiScene() {
+  const r = await aiRun(async ai => { const o = {}; for (const [k, t] of [['sky', 'Gökyüzü aranıyor…'], ['subject', 'Konu aranıyor…'], ['skin', 'Cilt aranıyor…']]) { aiSay(t); o[k] = await ai.matte(k); if (o[k]) o[k].t = tone(ai.lum(o[k].w, o[k].h), o[k]); } const a = o.subject, b = o.sky; if (a && b && a.data.length === b.data.length) { let n = 0, q = 0; a.data.forEach((v, i) => { if (v > 127) { n++; if (b.data[i] > 127) q++; } }); if (q > n * .4) o.subject = null; } return o; }, 'Gökyüzü aranıyor…'); if (!r) return;
+  const e = E(); e.masks = e.masks.filter(m => !m.scene); auto(true); const ev = e.exp, say = [], put = (kind, x, v) => { if (e.masks.length < 8) { e.masks.push(Object.assign(putMat(kind, x), { scene: true }, v)); say.push(KIND[kind].toLocaleLowerCase('tr')); } }, up = (t, goal, a, b) => +clamp(Math.log2(goal / Math.max(.04, t)) * 1.1 - ev * .5, a, b).toFixed(2);
+  if (r.sky) put('sky', r.sky, { exp: up(r.sky.t.mid, .6, -1.1, .15), hi: -20, sat: 12, deh: 14, con: 8 });
+  if (r.subject) { const top = Math.log2(.86 / Math.max(.2, r.subject.t.hi)) - ev; put('subject', r.subject, { exp: +clamp(Math.min(up(r.subject.t.mid, .5, 0, .9), top), 0, .9).toFixed(2), sh: 22, hi: -18, cla: 10, sat: 5 }); if (e.masks.length < 8) { const b = Object.assign(putMat('subject', r.subject), { scene: true, inv: true, exp: -.22, sat: -8 }); cur.mats[b.mat] = cur.mats[e.masks[e.masks.length - 1].mat]; e.masks.push(b); } }
+  if (r.skin) put('skin', r.skin, { exp: up(r.skin.t.mid, .6, -.15, .45), tex: -12, sat: -4 });
+  e.prim = PRIM(); e.prim.lift = [0, -.01, 0, .012]; e.prim.gamma = [0, .025, 0, -.025]; const held = keepWhites(e); maskId = null; touch(); commit('Sahneye göre derece'); build(); toast(say.length ? `Ayarlandı: genel ışık, ${say.join(', ')}. ${held ? 'Parlak ayrıntı için pozlama kısıldı.' : 'Hepsi düğüm listesinde.'}` : 'Genel ışık ayarlandı. Bu karede ayrı bir bölge bulunamadı.');
+}
+// Derece, özgün karede ayrıntı taşıyan parlakları yakmamalı: sonuç ölçülür, kayıp artmışsa ışık adım adım geri alınır.
+function keepWhites(e) {
+  const lost = o => { const d = small2(o, 300); let n = 0; for (let i = 0; i < d.length; i += 4) if (Math.max(d[i], d[i + 1], d[i + 2]) > 247) n++; return n / (d.length / 4); }, was = lost({ ...fresh(), ...pick(e, geom()) }); let hit = false;
+  for (let i = 0; i < 10 && lost(e) > was + .0015; i++) { hit = true; e.wh = Math.min(e.wh, 0) - 4; e.hi = Math.max(-100, e.hi - 9); if (e.exp > 0) e.exp = +Math.max(0, e.exp - .06).toFixed(2); for (const m of e.masks) if (m.scene && m.exp > 0) { m.exp = +Math.max(0, m.exp - .1).toFixed(2); m.hi = Math.max(-100, m.hi - 8); } } return hit;
+}
+/* Renk aralığı: fotoğrafın düzenlenmemiş hâlinden örnek alır; motordaki hesapla aynı uzay. */
+function keyAt(u, v) {
+  const c = cur.small, raw = cur.lin; let s; if (raw) { const o = (clamp(Math.floor(v * raw.h), 0, raw.h - 1) * raw.w + clamp(Math.floor(u * raw.w), 0, raw.w - 1)) * 3, g = cur.gain * 2 ** cur.base / 65535; s = [0, 1, 2].map(k => raw.data[o + k] * g); }
+  else s = [...c.getContext('2d').getImageData(clamp(Math.floor(u * c.width), 0, c.width - 1), clamp(Math.floor(v * c.height), 0, c.height - 1), 1, 1).data].slice(0, 3).map(lin);
+  return labOf(s, working(raw ? src.space || 'rec2020' : 'srgb').labM);
+}
+function labOf(s, M) { const l = [0, 1, 2].map(r => Math.cbrt(Math.max(0, M[r] * s[0] + M[3 + r] * s[1] + M[6 + r] * s[2]))), L = .2104542553 * l[0] + .793617785 * l[1] - .0040720468 * l[2], a = 1.9779984951 * l[0] - 2.428592205 * l[1] + .4505937099 * l[2], b = .0259040371 * l[0] + .7827717662 * l[1] - .808675766 * l[2], C = Math.hypot(a, b); return { h: (Math.atan2(b, a) * 180 / Math.PI + 360) % 360, s: clamp(C / (L + .05) * 2.2, 0, 1), L, C }; }
+function keyFrom(list, old) {
+  let x = 0, y = 0; for (const k of list) { x += Math.cos(k.h * Math.PI / 180) * (k.s + .01); y += Math.sin(k.h * Math.PI / 180) * (k.s + .01); } if (old) { const n = list.length * .7; x += Math.cos(old.h * Math.PI / 180) * n; y += Math.sin(old.h * Math.PI / 180) * n; }
+  const h = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360, d = q => Math.abs((q - h + 540) % 360 - 180), w = Math.max(12, ...list.map(k => d(k.h) + 6), ...(old ? [d(old.h) + old.w] : [])), lo = Math.min(...list.map(k => k.s)), hi = Math.max(...list.map(k => k.s));
+  return { h: Math.round(h), w: Math.round(Math.min(180, w)), s0: Math.round(Math.max(0, Math.min(old ? old.s0 / 100 : 1, lo - .12)) * 100), s1: Math.round(Math.min(1, Math.max(old ? old.s1 / 100 : 0, hi + .2)) * 100), so: old?.so ?? 25 };
+}
+/* Renk eşleme ve LUT */
+let matched = null; function matchTo(d) { const b = small2({ ...E(), prim: PRIM(), masks: [] }, 260), m = solve(dist(b), dist(d)); matched = { p: cur, m, v: 100 }; E().prim = clone(m); touch(); refresh(); commit('Renk eşleme'); toast('Renkler eşlendi. Sonuç Lift, Gamma ve Gain çarklarında.'); suite.build(); }
+const small2 = (e, n, s = tiny) => { const m = mapper(e, s.w, s.h), k = Math.min(1, n / Math.max(m.w, m.h)); return eng.read(eng.render(s, e, { w: Math.max(1, Math.round(m.w * k)), h: Math.max(1, Math.round(m.h * k)), set: 'thumb' })); };
+const pickOne = (accept, f) => { const i = el('input', { type: 'file', accept }); i.onchange = () => i.files[0] && f(i.files[0]); i.click(); };
+let luts = []; const addLut = l => { luts.push(l); eng.addCube(l.id, l); };
+async function lutFile(f) { try { if (!eng.deep) throw new Error('Bu ekran kartı LUT için gereken 16 bit dokuları desteklemiyor.'); const c = parseCube(await f.text()), l = { id: 'lut:' + uid(), name: c.name || f.name.replace(/\.[^.]+$/, ''), n: c.n, data: c.data }; addLut(l); db.put(l).catch(() => toast('LUT bu oturumda kullanılabilir, ama saklanamadı.')); if (cur) { E().lut = { id: l.id, mix: 100 }; touch(); commit('LUT: ' + l.name); } build(); } catch (e) { toast(e.message); } }
 /* Görünümler */
-let looksKey = '', looksImg = {};
-function pLooks() {
+const bake2 = e => e.lk ? bake(e) : e; let looksKey = '', looksImg = {};
+function pLooks(h0 = panel) {
   const mine = store.get('looks', []), all = [...PRESETS, ...mine], base = { ...E(), masks: [] }, key = JSON.stringify([cur.id, pick(base, geom()), base.spots, mine.length]); if (key !== looksKey) { looksKey = key; looksImg = {}; }
-  btns(panel, ['Şu anki ayarları görünüm olarak kaydet', () => { store.set('looks', [...mine, { name: 'Görünümüm ' + (mine.length + 1), v: pick(E(), look()) }]); looksKey = ''; build(); toast('Görünüm bu tarayıcıya kaydedildi.'); }]);
+  btns(h0, ['Görünüm olarak kaydet', () => { store.set('looks', [...mine, { name: 'Görünümüm ' + (mine.length + 1), v: gradeOf(bake2(E())) }]); looksKey = ''; build(); toast('Görünüm bu tarayıcıya kaydedildi.'); }]);
   const g = el('div', { className: 'looks' }), jobs = [];
   all.forEach((p, i) => {
-    const im = el('img', { alt: '' }), d = el('div', {}, el('button', { className: 'lk', onclick: () => { cur.edit = withLook(E(), p.v); touch(); commit(p.name); } }, im, p.name));
+    const im = el('img', { alt: '' }), d = el('div', {}, el('button', { className: 'lk', onclick: () => { cur.edit = withLook(E(), p.v, p.name); touch(); refresh(); commit(p.name); if (suiteOn()) suite.build(); } }, im, p.name));
     if (i >= PRESETS.length) d.append(attr(el('button', { className: 'x', textContent: '×', onclick: () => { store.set('looks', mine.filter((_, j) => j !== i - PRESETS.length)); looksKey = ''; build(); } }), { 'aria-label': p.name + ' görünümünü sil' }));
     if (looksImg[i]) im.src = looksImg[i]; else jobs.push(() => im.src = looksImg[i] = small(cur, withLook(base, p.v), 280, tiny)); g.append(d);
   });
-  panel.append(g); const run = () => { if (!g.isConnected) return; const j = jobs.shift(); if (j) { j(); requestAnimationFrame(run); } }; requestAnimationFrame(run);
+  h0.append(g); const run = () => { if (!g.isConnected) return; const j = jobs.shift(); if (j) { j(); requestAnimationFrame(run); } }; requestAnimationFrame(run);
 }
-function pHist() { panel.append(el('h3', { textContent: 'Adımlar' }), el('div', { className: 'list' }, ...cur.hist.map((h, i) => el('div', {}, attr(el('button', { className: 'g' + (i > cur.hi ? ' fut' : ''), textContent: h.label, onclick: () => go(i) }), { 'aria-pressed': i === cur.hi }))).reverse())); }
+function pHist(h0 = panel) { h0.append(el('div', { className: 'list' }, ...cur.hist.map((h, i) => el('div', {}, attr(el('button', { className: 'g' + (i > cur.hi ? ' fut' : ''), textContent: h.label, onclick: () => go(i) }), { 'aria-pressed': i === cur.hi }))).reverse())); }
 
 /* ---------- fotoğraf üstü çizim ---------- */
 function drawOverlay() {
@@ -473,12 +539,12 @@ function drawOverlay() {
   const dot = (x, y, on) => { g.beginPath(); g.arc(x, y, 6, 0, 7); g.fillStyle = on ? '#8dffcf' : '#fff'; g.fill(); g.strokeStyle = '#000'; g.lineWidth = 1.5; g.stroke(); };
   const poly = p => p.forEach((q, i) => i ? g.lineTo(...q) : g.moveTo(...q)); const r = rect(), long = Math.max(src.w, src.h);
   const ring = (u, v, rad) => { const [x, y] = toScr(u, v), [a, b] = toScr(u + rad * long / src.w * .5, v); return [x, y, Math.hypot(a - x, b - y) * 2]; };
-  if (warn && tool === 'edit') {
+  if (warn && tool === 'edit' && !(suiteOn() && $('#say').hidden)) {
     const [a, b, c, d] = warn.box, x = Math.max(8, r.x + a * r.w - 6), y = Math.max(A.y, r.y + b * r.h - 6), X = Math.min(W - 8, r.x + (a + c) * r.w + 6), Y = Math.min(H - 8, r.y + (b + d) * r.h + 6), k = Math.min(20, (X - x) / 3, (Y - y) / 3);
     if (X - x > 6 && Y - y > 6) {
       g.strokeStyle = '#ff5c9e'; g.lineWidth = 3; g.beginPath(); for (const [u, v, i, j] of [[x, y, 1, 1], [X, y, -1, 1], [x, Y, 1, -1], [X, Y, -1, -1]]) { g.moveTo(u + i * k, v); g.lineTo(u, v); g.lineTo(u, v + j * k); } g.stroke();
-      const t = `${warn.kind === 'hi' ? 'Işık patlıyor' : 'Gölge kapanıyor'}: ${pct(warn.share)}`; g.font = '600 15px Saira,Arial'; const tw = g.measureText(t).width + 18, tx = clamp(x, A.x, Math.max(A.x, A.x + A.w - tw)), ty = y - 34 > A.y ? y - 34 : Math.min(Y + 8, A.y + A.h - 28);
-      g.fillStyle = '#ff5c9e'; g.fillRect(tx, ty, tw, 26); g.fillStyle = '#04211f'; g.fillText(t, tx + 9, ty + 18);
+      const t = `${warn.kind === 'hi' ? 'Parlaklarda kayıp' : 'Gölgelerde kayıp'}: ${pct(warn.share)}`; g.font = '600 15px Saira,Arial'; const tw = g.measureText(t).width + 18, tx = clamp(x, A.x, Math.max(A.x, A.x + A.w - tw)), ty = y - 34 > A.y ? y - 34 : Math.min(Y + 8, A.y + A.h - 28);
+      g.fillStyle = '#ff5c9e'; g.fillRect(tx, ty, tw, 26); g.fillStyle = '#1b1b1b'; g.fillText(t, tx + 9, ty + 18);
     }
   }
   if (tool === 'crop') {
@@ -495,7 +561,7 @@ function drawOverlay() {
       const a = toScr(m.x0, m.y0), b = toScr(m.x1, m.y1), dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy) || 1, nx = -dy / d * 2000, ny = dx / d * 2000, c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
       for (const [p, s] of [[a, null], [c, [2, 5]], [b, [8, 6]]]) line(() => poly([[p[0] - nx, p[1] - ny], [p[0] + nx, p[1] + ny]]), s); dot(...a); dot(...b); dot(...c, true);
     } else if (m?.type === 'radial') { line(() => poly(Array.from({ length: 65 }, (_, i) => radPt(m, i * Math.PI / 32)))); for (let i = 0; i < 4; i++) dot(...radPt(m, i * Math.PI / 2)); dot(...toScr(m.x, m.y), true); }
-    else if (m?.type === 'brush' && cursor) { const [u, v] = toSrc(...cursor), [x, y, q] = ring(u, v, brush.r / 100); line(() => g.arc(x, y, q, 0, 7), brush.erase ? [5, 4] : null); if (brush.soft) { g.beginPath(); g.arc(x, y, q * (1 - brush.soft / 100), 0, 7); g.strokeStyle = '#fff9'; g.lineWidth = 1; g.stroke(); } }
+    else if (paints(m) && cursor) { const [u, v] = toSrc(...cursor), [x, y, q] = ring(u, v, brush.r / 100); line(() => g.arc(x, y, q, 0, 7), brush.erase ? [5, 4] : null); if (brush.soft) { g.beginPath(); g.arc(x, y, q * (1 - brush.soft / 100), 0, 7); g.strokeStyle = '#fff9'; g.lineWidth = 1; g.stroke(); } }
   }
 }
 const asp = () => { const l = Math.max(src.w, src.h); return [src.w / l, src.h / l]; };
@@ -514,6 +580,7 @@ function start(p, e) {
   if (space || e.button === 1) return panAct();
   if (wbPick) { if (!inside) return null; const c = cur.small, raw = cur.lin, x = c.getContext('2d').getImageData(clamp(Math.round(u * c.width) - 2, 0, Math.max(0, c.width - 5)), clamp(Math.round(v * c.height) - 2, 0, Math.max(0, c.height - 5)), 5, 5).data, s = [0, 0, 0]; if (raw) for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const o = (clamp(Math.round(v * raw.h) + j, 0, raw.h - 1) * raw.w + clamp(Math.round(u * raw.w) + i, 0, raw.w - 1)) * 3; for (let k = 0; k < 3; k++) s[k] += raw.data[o + k] / 65535 * cur.gain; }
     else for (let i = 0; i < x.length; i += 4) for (let k = 0; k < 3; k++) s[k] += lin(x[i + k]); const [a, b, d] = s.map(t => Math.log2(t / 25 + 1e-4)); E().temp = Math.round(clamp((d - a) / 1.4 * 100, -100, 100)); E().tint = Math.round(clamp((b - (a + d) / 2) / .7 * 100, -100, 100)); wbPick = false; touch(); commit('Beyaz dengesi'); build(); return null; }
+  if (picking) { if (!inside) return null; const [a, b] = toImg(...p), d = eng.read(out, clamp(Math.floor(a * out.w), 0, out.w - 1), clamp(Math.floor(b * out.h), 0, out.h - 1), 1, 1), k = labOf([...d].slice(0, 3).map(lin), working('srgb').labM); suite.bendAt([k.h, clamp(k.C / .32, 0, .99), clamp(k.L, 0, .99)]); return null; }
   if (tool === 'crop') {
     const r = rect(), c = E().crop, L = r.x + c.x * r.w, T = r.y + c.y * r.h, Rr = L + c.w * r.w, B = T + c.h * r.h; if (p[0] < L - tol || p[0] > Rr + tol || p[1] < T - tol || p[1] > B + tol) return null;
     let hx = Math.abs(p[0] - L) < tol ? -1 : Math.abs(p[0] - Rr) < tol ? 1 : 0, hy = Math.abs(p[1] - T) < tol ? -1 : Math.abs(p[1] - B) < tol ? 1 : 0; const s = { ...c }, k = kRatio();
@@ -537,9 +604,12 @@ function start(p, e) {
   }
   if (tool === 'mask') {
     const m = mask(), [ax, ay] = asp();
-    if (pending) { if (!inside) return null; const n = newMask(pending); n.exp = -.7; if (pending === 'linear') Object.assign(n, { x0: u, y0: v, x1: u, y1: v + .001 }); else Object.assign(n, { x: u, y: v, rx: .02, ry: .02, a: 0, fea: 50, exp: .6 }); E().masks.push(n); maskId = n.id; pending = null; painting = true;
+    if (pending?.startsWith('touch')) { if (inside) aiTouch(u, v, pending); return null; }
+    if (pending?.startsWith('key')) { if (!inside) return null; const list = [keyAt(u, v)], add = pending === 'key+' && m?.key, old = add ? { ...m.key } : null; let n = m; if (!m) { if (E().masks.length >= 8) { toast('En çok 8 maske eklenebilir.'); return null; } n = newMask('key'); E().masks.push(n); suite.bind(n); maskId = n.id; } n.key = keyFrom(list, old); painting = true; touch();
+      return { move(q) { const [x, y] = toSrc(...q); if (x < 0 || y < 0 || x > 1 || y > 1 || list.length > 300) return; list.push(keyAt(x, y)); n.key = keyFrom(list, old); drag(); touch(); refresh(); }, end() { painting = false; pending = null; commit(add ? 'Renk eklendi' : 'Renk aralığı'); build(); flash(); } }; }
+    if (pending) { if (!inside) return null; const n = newMask(pending); n.exp = -.7; if (pending === 'linear') Object.assign(n, { x0: u, y0: v, x1: u, y1: v + .001 }); else Object.assign(n, { x: u, y: v, rx: .02, ry: .02, a: 0, fea: 50, exp: .6 }); E().masks.push(n); suite.bind(n); maskId = n.id; pending = null; painting = true;
       return { move(q) { const [x, y] = toSrc(...q); if (n.type === 'linear') { n.x1 = x; n.y1 = y; } else { n.rx = Math.max(.01, Math.abs(x - u) * ax); n.ry = Math.max(.01, Math.abs(y - v) * ay); } drag(); touch(); }, end(q) { if (near(p, q, 8)) { if (n.type === 'linear') n.y1 = Math.min(1, v + .3); else n.rx = n.ry = .18; } painting = false; touch(); commit(MN[n.type]); build(); } }; }
-    if (m?.type === 'brush') { const st = { id: uid(), r: brush.r / 100, soft: brush.soft / 100, erase: brush.erase !== e.altKey, pts: [u, v] }; m.strokes.push(st); painting = true; touch(); const min = brush.r / 100 * .12;
+    if (paints(m)) { const st = { id: uid(), r: brush.r / 100, soft: brush.soft / 100, erase: brush.erase !== e.altKey, pts: [u, v] }; m.strokes.push(st); painting = true; touch(); const min = brush.r / 100 * .12;
       return { move(q) { const [x, y] = toSrc(...q), k = st.pts.length; if (Math.hypot((x - st.pts[k - 2]) * ax, (y - st.pts[k - 1]) * ay) < min) return; st.pts.push(+x.toFixed(5), +y.toFixed(5)); drag(); touch(); }, end() { painting = false; touch(); commit(st.erase ? 'Fırça silgisi' : 'Fırça darbesi'); } }; }
     if (m?.type === 'linear') { const a = toScr(m.x0, m.y0), b = toScr(m.x1, m.y1), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], w = near(p, a, tol) ? 0 : near(p, b, tol) ? 1 : near(p, c, tol * 1.6) ? 2 : -1, s = { ...m };
       if (w >= 0) return { move(q) { const [x, y] = toSrc(...q), dx = x - u, dy = y - v; if (w !== 1) { m.x0 = s.x0 + dx; m.y0 = s.y0 + dy; } if (w) { m.x1 = s.x1 + dx; m.y1 = s.y1 + dy; } drag(); touch(); }, end() { commit('Maske taşındı'); } }; }
@@ -548,7 +618,7 @@ function start(p, e) {
   }
   return panAct();
 }
-const pos = e => { const r = ov.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }; let pinch = null;
+let picking = null; const pos = e => { const r = ov.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }; let pinch = null;
 ov.onpointerdown = e => {
   flag('more', false); flag('strip', false); if (!cur || !src || e.button > 1) return; e.preventDefault(); document.activeElement?.blur(); ov.setPointerCapture(e.pointerId); ptr.set(e.pointerId, pos(e));
   if (ptr.size === 2) { const q = act; act = null; if (q) { painting = false; const s = cur.hist[cur.hi].s; if (JSON.stringify(E()) !== s) { cur.edit = JSON.parse(s); touch(); } } const [a, b] = [...ptr.values()]; pinch = full() ? null : { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: rect().z, c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; return; }
@@ -558,7 +628,7 @@ ov.onpointermove = e => {
   const p = pos(e); if (ptr.has(e.pointerId)) ptr.set(e.pointerId, p); if (!cur || !src) return;
   if (pinch && ptr.size === 2) { const [a, b] = [...ptr.values()], c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; view.fit = view.fit && false; zoomAt(pinch.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch.d, ...pinch.c); view.px += c[0] - pinch.c[0]; view.py += c[1] - pinch.c[1]; pinch.c = c; return; }
   cursor = p; if (act) act.move(p); if (tool === 'heal' || tool === 'mask') drawOverlay();
-  ov.style.cursor = space ? 'grab' : wbPick || pending ? 'crosshair' : tool === 'crop' ? 'move' : tool === 'heal' || mask()?.type === 'brush' ? 'none' : ['edit', 'looks', 'hist'].includes(tool) ? (view.fit ? 'zoom-in' : 'grab') : 'default';
+  ov.style.cursor = space ? 'grab' : wbPick || pending || picking ? 'crosshair' : tool === 'crop' ? 'move' : tool === 'heal' || tool === 'mask' && paints(mask()) ? 'none' : ['edit', 'looks', 'hist'].includes(tool) ? (view.fit ? 'zoom-in' : 'grab') : 'default';
 };
 ov.onpointerup = ov.onpointercancel = e => { const p = pos(e); ptr.delete(e.pointerId); if (ptr.size < 2) pinch = null; const a = act; act = null; if (a) a.end(p); if (e.pointerType === 'touch') cursor = null; if (cur && src) drawOverlay(); };
 ov.onpointerleave = () => { cursor = null; if (cur && src) drawOverlay(); };
@@ -597,21 +667,23 @@ async function exportAll() {
 }
 
 /* ---------- komutlar ---------- */
-const copy = () => { if (!cur) return; clip = pick(E(), look()); marks(); toast('Ayarlar kopyalandı. Kırpma, maske ve rötuş dahil değil.'); };
+const copy = () => { if (!cur) return; clip = gradeOf(E()); marks(); toast('Ayarlar kopyalandı. Kırpma, rötuş, maske ve maskeli düğümler dahil değil.'); };
 const paste = () => { if (!clip || !cur) return; const was = cur, list = targets(); for (const p of list) { cur = p; cur.edit = { ...cur.edit, ...clone(clip) }; commit('Ayarlar yapıştırıldı'); } cur = was; marks(); touch(); build(); if (list.length > 1) toast(list.length + ' fotoğrafa uygulandı.'); };
-const toggleSplit = () => { split = split === null ? .5 : null; press('#cmp', split !== null); press('#half', split !== null); touch(); };
+const toggleSplit = () => { setRef0(null); split = split === null ? .5 : null; press('#cmp', split !== null); press('#half', split !== null); touch(); if (suiteOn()) suite.library(); };
+const setRef0 = s => { if (ref === s) return; ref = s; const q = document.querySelectorAll('#split span'); q[0].textContent = s ? s.name : 'Önce'; q[1].textContent = s ? 'Şimdiki' : 'Sonra'; };
+const setRef = s => { setRef0(s); split = s ? .5 : null; press('#cmp', false); touch(); suite.library(); };
 const toggleClip = () => { showClip = !showClip; press('#clip', showClip); schedule(); };
 const step = d => { const p = photos[photos.indexOf(cur) + d]; if (p) { sel = new Set([p.id]); select(p.id); } };
 const askExport = () => { if (cur) { xnote(); $('#dlgx').showModal(); } };
 const pickFiles = () => $('#file').click();
 $('#undo').innerHTML = icon(I.undo); $('#redo').innerHTML = icon(I.redo); for (const [i, k] of [['dots', 'dots'], ['bare', 'eye'], ['half', 'half']]) $('#' + i).innerHTML = icon(I[k]); $('#full').insertAdjacentHTML('afterbegin', icon(I.list));
-for (const [id, f] of Object.entries({ add: pickFiles, add2: pickFiles, undo: () => go(cur.hi - 1), redo: () => go(cur.hi + 1), copy, paste, export: askExport, xgo: exportAll, cmp: toggleSplit, clip: toggleClip, zfit: fit, zin: () => zoomAt(rect().z * 1.4, W / 2, H / 2), zout: () => zoomAt(rect().z / 1.4, W / 2, H / 2), keys: () => $('#dlgk').showModal(), full: toggleFull, desk: toggleDesk, shots: () => { flag('more', false); document.body.classList.toggle('strip'); }, dots: () => { flag('strip', false); document.body.classList.toggle('more'); drawHist(); }, bare: () => { const v = !document.body.classList.contains('bare'); flag('more', false); flag('strip', false); flag('bare', v); press('#bare', v); view.fit = true; layout(); touch(); }, half: toggleSplit, reset: () => { cur.edit = zero(cur); maskId = spotId = null; touch(); commit('Tümü sıfırlandı'); build(); } })) $('#' + id).onclick = f;
+for (const [id, f] of Object.entries({ add: pickFiles, add2: pickFiles, undo: () => go(cur.hi - 1), redo: () => go(cur.hi + 1), copy, paste, export: askExport, xgo: exportAll, cmp: toggleSplit, clip: toggleClip, zfit: fit, zin: () => zoomAt(rect().z * 1.4, W / 2, H / 2), zout: () => zoomAt(rect().z / 1.4, W / 2, H / 2), keys: () => $('#dlgk').showModal(), full: toggleFull, viz: toggleFull, desk: toggleDesk, shots: () => { flag('more', false); document.body.classList.toggle('strip'); }, dots: () => { flag('strip', false); document.body.classList.toggle('more'); drawHist(); }, bare: () => { const v = !document.body.classList.contains('bare'); flag('more', false); flag('strip', false); flag('bare', v); press('#bare', v); view.fit = true; layout(); touch(); }, half: toggleSplit, reset: () => { cur.edit = zero(cur); maskId = spotId = null; touch(); commit('Tümü sıfırlandı'); build(); } })) $('#' + id).onclick = f;
 $('#file').onchange = e => { add(e.target.files); e.target.value = ''; }; for (const [k, s] of Object.entries(SPACES)) if (s.icc) $('#xcs').append(el('option', { value: k, textContent: s.name + { srgb: ' (web, telefon)', p3: ' (Apple ekranlar)', adobe: ' (baskı)', prophoto: ' (arşiv)' }[k] }));
 for (const i of ['xfmt', 'xcs', 'xq', 'xsize', 'xsuf']) $('#' + i).value = store.get(i, $('#' + i).value);
 $('#xfmt').onchange = $('#xsize').onchange = $('#xcs').onchange = xnote;
-$('#bg').value = store.get('bg', '119'); $('#bg').onchange = e => { store.set('bg', e.target.value); schedule(); };
+$('#bg').onchange = e => { store.set(suiteOn() ? 'bg2' : 'bg', e.target.value); schedule(); };
 for (const [k, t, s] of TOOLS) { const b = attr(el('button', { title: `${t} (${s})`, onclick: () => setTool(k) }), { 'aria-pressed': k === tool }); b.innerHTML = icon(I[k]) + `<span>${t}</span>`; $('#rail').append(b); }
-for (const [k, d] of [['E, R, Q, M, P, H', 'Araçlar arasında geç'], ['\\ (basılı tut)', 'Önceki hâli göster'], ['A', 'Kadran ile bütün ayarlar arasında geç'], [', .', 'Kadranda önceki, sonraki ayar'], ['G', 'Düz zemin'], ['F', 'Sığdır ya da %100'], ['Tekerlek, boşluk', 'Yakınlaştır, kaydır'], ['J', 'Kırpılan tonları göster'], ['1–5, 0', 'Yıldız ver, kaldır'], ['← →', 'Önceki, sonraki fotoğraf'], ['[ ]', 'Fırça boyutu'], ['Alt', 'Fırçayı geçici silgi yap'], ['Delete', 'Seçili rötuşu, maskeyi ya da fotoğrafı sil'], ['Ctrl+Z, Ctrl+Shift+Z', 'Geri al, yinele'], ['Ctrl+C, Ctrl+V', 'Ayarları kopyala, yapıştır'], ['Ctrl+E', 'Dışa aktar'], ['Ctrl ya da Shift + tık', 'Film şeridinde çoklu seçim']]) $('#klist').append(el('dt', { textContent: k }), el('dd', { textContent: d }));
+for (const [k, d] of [['E, R, Q, M, P, H', 'Araçlar arasında geç'], ['\\ (basılı tut)', 'Önceki hâli göster'], ['A', 'Renk masası ile Vizör arasında geç'], [', .', 'Kadranda önceki, sonraki ayar'], ['G', 'Düz zemin'], ['F', 'Sığdır ya da %100'], ['Tekerlek, boşluk', 'Yakınlaştır, kaydır'], ['J', 'Kırpılan tonları göster'], ['1–5, 0', 'Yıldız ver, kaldır'], ['← →', 'Önceki, sonraki fotoğraf'], ['[ ]', 'Fırça boyutu'], ['Alt', 'Fırçayı geçici silgi yap'], ['Shift + sürükle', 'Çark ve sayılarda ince ayar'], ['Delete', 'Seçili rötuşu, maskeyi ya da fotoğrafı sil'], ['Ctrl+Z, Ctrl+Shift+Z', 'Geri al, yinele'], ['Ctrl+C, Ctrl+V', 'Ayarları kopyala, yapıştır'], ['Ctrl+E', 'Dışa aktar'], ['Ctrl ya da Shift + tık', 'Film şeridinde çoklu seçim']]) $('#klist').append(el('dt', { textContent: k }), el('dd', { textContent: d }));
 addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]') || (e.target.matches('input:not([type=range]):not([type=checkbox]),select'))) return; const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
   const run = f => { e.preventDefault(); f(); };
@@ -623,36 +695,51 @@ addEventListener('keydown', e => {
   else if ((k === 'arrowleft' || k === 'arrowright') && !e.target.matches('input')) run(() => step(k === 'arrowleft' ? -1 : 1));
   else if (k === '[' || k === ']') run(() => { const o = tool === 'heal' ? heal : brush; o.r = clamp(+(o.r * (k === '[' ? .85 : 1.18)).toFixed(1), .3, tool === 'heal' ? 12 : 30); refresh(); drawOverlay(); });
   else if (k === 'delete' || k === 'backspace') run(() => { if (tool === 'heal') delSpot(); else if (tool === 'mask') { if (maskId) delMask(maskId); } else if (k === 'delete') remove(sel.size > 1 ? sel : new Set([cur.id])); });
-  else if (k === 'enter' && tool === 'crop' && !e.target.matches('button')) run(() => setTool('edit')); else if (k === 'escape') run(() => { pending = null; wbPick = false; build(); });
+  else if (k === 'enter' && tool === 'crop' && !e.target.matches('button')) run(() => setTool('edit')); else if (k === 'escape') run(() => { pending = picking = null; wbPick = false; brush.on = false; build(); });
 });
 addEventListener('keyup', e => { if (e.key === ' ') space = false; if (e.key === '\\') { hold = false; touch(); } }); addEventListener('blur', () => { space = hold = false; });
 let dd = 0; addEventListener('dragenter', e => { e.preventDefault(); dd++; stage.classList.add('drop'); }); addEventListener('dragleave', () => { if (--dd <= 0) { dd = 0; stage.classList.remove('drop'); } }); addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); dd = 0; stage.classList.remove('drop'); if (e.dataTransfer.files.length) add(e.dataTransfer.files); });
 addEventListener('paste', e => { if (e.clipboardData?.files.length) add(e.clipboardData.files); });
-const sizeObs = new ResizeObserver(() => { const was = docked; layout(); if (was !== docked && eng) build(); dpr = Math.min(3, devicePixelRatio || 1); const c = $('#gl'); c.width = Math.max(1, Math.round(W * dpr)); c.height = Math.max(1, Math.round(H * dpr)); if (cur) touch(); else schedule(); });
+const suite = createSuite({ $, el, attr, store, E, drag, touch, commit, icon, build, auto: () => auto(), pickGray, setTool, pCurve, mixRows, pHeal, pCrop, pLooks, pHist, toast, brush, delMask, addMask, maskName,
+  watch: f => refreshers.push(f), overlay: () => cur && src && drawOverlay(), refresh, wbPick: () => wbPick, picking: () => picking, setPick: v => { picking = v; build(); }, ctx2: ctx, redraw: () => { if (curveEl?.isConnected) drawCurve(); }, mask, maskId: () => maskId, pickMask: (id, quiet) => { maskId = maskId === id && !quiet ? null : id; pending = null; brush.on = false; if (!quiet) build(); touch(); },
+  matteURL: (m, n) => matte(m, n), matteThumb: (m, im) => requestAnimationFrame(() => { if (im.isConnected && tiny) im.src = matte(m, 120); }), pending: () => pending, setPending: k => { pending = pending === k ? null : k; brush.on = false; build(); }, showM: () => shown, setShow: v => { clearTimeout(flashT); shown = v; build(); touch(); },
+  meta: () => { const m = map(), x = cur.ex || {}; return [['Dosya', cur.name], ['Kamera', cur.exif?.camera], ['Objektif', cur.exif?.lens], ['Çekim', cur.exif?.shot], ['Boyut', `${src.w} × ${src.h}`], ['Çıkış', m.w !== src.w || m.h !== src.h ? `${m.w} × ${m.h}` : ''], ['Kaynak', cur.tif ? `TIFF, ${cur.tif.bits || 16} bit` : cur.raw && src.hdr ? 'RAW, 16 bit' : '8 bit'], ['Çalışma', { rec2020: 'Doğrusal Rec. 2020' }[src.space] || 'Doğrusal sRGB']].filter(r => r[1]); },
+  frame: async s => {
+    const p = photos.find(x => x.id === s.pid); if (!p) return null; let l; if (p === cur) l = src; else if (p.blob && !p.lin) { const b = await decode(p.blob, 2400); l = Object.assign(eng.source(b, b.width, b.height), { mats: p.mats }); b.close?.(); } else l = little(p);
+    const u = small(p, { ...fresh(), ...clone(s.full) }, 2400, l); if (l !== src) eng.freeSource(l); touch(); return u; },
+  scene: aiScene, heal, spot: () => spotId, setSpot: id => { spotId = id; const s = E().spots.find(x => x.id === id); if (s) heal.r = +(s.r * 100).toFixed(1); build(); drawOverlay(); }, delSpot, clearSpots, turn, flip, cropReset, ratios: () => RAT, ratio: () => ratio, setRatio: v => { ratio = v; applyRatio(); touch(); commit('Oran'); build(); }, COL, lab: d => labOf([...d].map(lin), working('srgb').labM),
+  matched: () => matched?.p === cur ? matched : null, matchMix: v => { matched.v = v; E().prim = Object.fromEntries(Object.entries(matched.m).map(([k, a]) => [k, a.map(x => +(x * v / 100).toFixed(4))])); }, photos: () => photos, cur: () => cur, src: () => src, tiny: () => tiny, active: suiteOn, dragging: () => busyDrag || !!act, small: (e, n) => small(cur, e, n, tiny), px: () => [lastPx, lastHist], luts: () => luts, ref: () => ref, setRef,
+  match: p => { const s = little(p); matchTo(small2({ ...p.edit, masks: [] }, 260, s)); eng.freeSource(s); }, matchFile: () => pickOne('image/*', async f => { try { const b = await decode(f, 1024), c = shrink(b, 260); matchTo(c.getContext('2d').getImageData(0, 0, c.width, c.height).data); } catch { toast('Bu dosya referans olarak açılamadı.'); } }),
+  lutFile: () => pickOne('.cube', lutFile), lutSave: async () => { const n = cur.name.replace(/\.[^.]+$/, ''); try { await save(n + '.cube', new Blob([writeCube(eng.toCube(E()), n)], { type: 'text/plain' })); toast('LUT indirildi: 33 × 33 × 33 nokta.'); } catch (e) { if (e.code !== 'declined') toast('LUT oluşturulamadı.'); } }, lutDel: id => { const l = luts.find(x => x.id === id); luts = luts.filter(x => x !== l); db.del(id).catch(() => {}); if (E().lut?.id === id) { E().lut = { id: '', mix: 100 }; touch(); commit('LUT kaldırıldı'); } build(); toast('LUT silindi.', 'Geri al', () => { addLut(l); db.put(l); build(); }); } });
+const matte = (m, n) => { const e = { ...E(), masks: [{ ...m, off: false, op: 100 }] }, q = mapper(e, tiny.w, tiny.h), k = Math.min(1, n / Math.max(q.w, q.h)); return eng.toCanvas(eng.render(tiny, e, { w: Math.max(1, Math.round(q.w * k)), h: Math.max(1, Math.round(q.h * k)), set: 'thumb', show: 0, showM: 2 })).toDataURL('image/jpeg', .8); };
+const sizeUp = () => { dpr = Math.min(3, devicePixelRatio || 1); const c = $('#gl'); c.width = Math.max(1, Math.round(W * dpr)); c.height = Math.max(1, Math.round(H * dpr)); };
+const sizeObs = new ResizeObserver(() => { const was = mode; layout(); if (was !== mode && eng) build(); sizeUp(); if (cur) touch(); else schedule(); });
 
 /* ---------- açılış ---------- */
 const SAMPLES = [
-  ['Göl, gün batımı', { exp: .75, hi: -30, sh: 42, wh: 22, bl: -14, con: 16, vib: 26, temp: 4, cla: 18, deh: 14, vig: -16, grade: { s: [262, 16, 0], m: [0, 0, 0], h: [58, 14, 0], bal: 0 } }],
-  ['Sisli orman', {}], ['Yüksek vadi', {}],
-];
+  ['Çadır.jpg', 'cadir', { exp: .3, con: 6, hi: -34, sh: 34, bl: -8, vib: 16, cla: 12, vig: -14, prim: { lift: [-.01, -.018, -.004, .022], gamma: [.03, .02, 0, -.02], gain: [.03, .05, 0, -.05], off: [0, 0, 0, 0] } }],
+  ['Saat kulesi.jpg', 'saat-kulesi', {}], ['Kapadokya.jpg', 'kapadokya', {}], ['Çimende.jpg', 'cimende', {}],
+], OLD = [{ exp: .75, hi: -30, sh: 42, wh: 22, bl: -14, con: 16, vib: 26, temp: 4, cla: 18, deh: 14, vig: -16, grade: { s: [262, 16, 0], m: [0, 0, 0], h: [58, 14, 0], bal: 0 } }, {}, {}];
+async function samples() {
+  for (const [i, [name, file, v]] of SAMPLES.entries()) { busy(`Örnek kareler açılıyor: ${i + 1} / ${SAMPLES.length}`); const r = await fetch(`ornek/${file}.jpg`); if (!r.ok) throw new Error(r.status); const o = await openFile(new File([await r.blob()], name, { type: 'image/jpeg' })), p = make({ name, sample: 2, order: i, blob: o.blob, exif: o.exif, ex: o.ex }), b = await decode(o.blob, 8192);
+    p.small = shrink(b, 512); b.close?.(); if (Object.keys(v).length) { p.edit = merge(p.edit, v); p.hist.push({ label: 'Örnek düzenleme', s: JSON.stringify(p.edit) }); p.hi = 1; } thumb(p); photos.push(p); persist(p); film(); }
+}
 async function boot() {
   try { eng = new Engine($('#gl')); } catch (e) { console.error(e); $('#empty').hidden = false; $('#empty h2').textContent = 'WebGL 2 açılamadı'; $('#empty p').textContent = 'Bu düzenleyici ekran kartını kullanır. Tarayıcı ayarlarından donanım hızlandırmayı açın ya da güncel Chrome, Edge, Firefox veya Safari deneyin.'; $('#add2').hidden = true; $('#add').disabled = true; marks(); return; }
   $('#gl').addEventListener('webglcontextlost', e => { e.preventDefault(); busy('Ekran kartı yeniden başlatılıyor…'); });
-  $('#gl').addEventListener('webglcontextrestored', () => { eng.init(); eng.max = Math.min(eng.max, 4096); src = tiny = null; if (cur) select(cur.id); });
+  $('#gl').addEventListener('webglcontextrestored', () => { eng.init(); luts.forEach(l => eng.addCube(l.id, l)); eng.max = Math.min(eng.max, 4096); src = tiny = null; if (cur) select(cur.id); });
   sizeObs.observe(stage); marks(); press('#desk', desk); showObi(obiOn); document.fonts?.ready.then(() => { layout(); if (cur) touch(); });
-  const old = await db.all().catch(() => []);
+  const all = await db.all().catch(() => []), full = o => JSON.stringify({ ...fresh(), ...o }); for (const l of all) if (l.id.startsWith('lut:')) addLut(l);
+  // Eski sürümün yapay örnekleri, üstünde çalışılmadıysa gerçek fotoğraflarla değişir.
+  const dull = o => o.sample === true && OLD.some(v => full(merge(fresh(), v)) === full(o.edit)); all.filter(dull).forEach(o => db.del(o.id).catch(() => {})); const old = all.filter(o => !o.id.startsWith('lut:') && !dull(o));
   if (old.length) {
     old.sort((a, b) => a.order - b.order); busy('Fotoğrafların açılıyor…');
     for (const o of old) try { const p = make(o); if (p.lin && !p.lin.cs) { p.lin = null; if (!p.blob) await rawOf(p); } // eski sürümün dar alan verisi
       if (p.lin) p.small = linSmall(p); else { const b = await decode(o.blob, 8192); p.small = turned(shrink(b, 512), o.raw ? o.prot : 0); b.close?.(); } thumb(p); photos.push(p); film(); } catch { /* bozuk kayıt atlanır */ }
-  } else if (!store.get('seen', 0)) {
-    busy('Örnek kareler hazırlanıyor…'); await new Promise(r => setTimeout(r, 30));
-    for (const [i, [name, v]] of SAMPLES.entries()) { const c = eng.sample(i, 1800, 1200), p = make({ name, sample: true, order: i, blob: await toBlob(c, 'image/jpeg', .95) }); p.small = shrink(c, 512); if (Object.keys(v).length) { p.edit = withLook(p.edit, v); p.hist.push({ label: 'Örnek düzenleme', s: JSON.stringify(p.edit) }); p.hi = 1; } thumb(p); photos.push(p); persist(p); }
-    store.set('seen', 1);
-  }
+  } else if (store.get('seen', 0) < 2) { try { await samples(); store.set('seen', 2); } catch (e) { console.warn('Örnekler:', e); } }
   busy(); if (!photos.length) return none();
   const id = store.get('cur'), p = photos.find(x => x.id === id) || photos[0]; sel = new Set([p.id]); await select(p.id);
-  if (!store.get('obihi', 0)) { store.set('obihi', 1); clearTimeout(lookT); speak('Merhaba, ben Obi. Kadranı çevir, ışığa ben de bakarım.', ['Tamam', look2]); }
+  if (!store.get('obihi', 0) && !suiteOn()) { store.set('obihi', 1); clearTimeout(lookT); speak('Merhaba, ben Obi. Kadranı çevir, ışığa ben de bakarım.', ['Tamam', look2]); const bye = e => { if (e?.target.closest?.('#say')) return; removeEventListener('pointerdown', bye, true); if (!warn) $('#say').hidden = true; }; addEventListener('pointerdown', bye, true); setTimeout(bye, 6000); }
 }
 boot();

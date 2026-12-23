@@ -1,12 +1,12 @@
 // WebGL2 görüntü işleme hattı.
 // kaynak(sRGB8, mip) -> [rötuş] -> geometri(16F, doğrusal) -> [gürültü] -> banyo -> çıktı(RGBA8)
 // Geometri ve bulanık katmanlar önbellektedir; kaydırıcı oynarken yalnız son geçiş çalışır.
-import { mapper, curveFn } from './model.js';
+import { mapper, curveFn, bendFn, active, PRIM } from './model.js';
 import { reduce } from './raw.js';
 import { SPACES, convert, gl3, working } from './color.js';
 
 const HEAD = `#version 300 es
-precision highp float; precision highp int; precision highp sampler2DArray;
+precision highp float; precision highp int; precision highp sampler2DArray; precision highp sampler3D;
 in vec2 o; out vec4 F; uniform vec3 LW;
 float lum(vec3 c){return dot(c,LW);}
 vec3 enc(vec3 c){c=max(c,0.);return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
@@ -41,6 +41,7 @@ const FS = {
       vec2 e=q-r*1.06; float w=1./(dot(e,e)+.002); acc+=df*w; ws+=w;}
     vec3 c=textureLod(S,sp.zw+q*rad,0.).rgb+acc/ws*(1.-clone);
     F=vec4(max(c,0.),1.-smoothstep(.86,1.,d));}`,
+  mat: `uniform sampler2D S; void main(){F=texture(S,o);}`,
   dab: `uniform vec4 ab; uniform vec3 rs; uniform vec2 asp; void main(){
     vec2 p=o*asp,a=ab.xy*asp,b=ab.zw*asp,d=b-a; float t=clamp(dot(p-a,d)/max(dot(d,d),1e-9),0.,1.);
     float m=1.-smoothstep(rs.x*(1.-rs.y),rs.x,length(p-a-d*t)); F=vec4(m);}`,
@@ -58,17 +59,20 @@ const FS = {
       vec3 c2=enc(texture(S,o+d*px*2.2).rgb); float m=lum(c2); vec3 k=c2-m; vec3 dk=(k-ch0)/sc; float e2=(m-l0)/.12; float v=g*exp(-dot(dk,dk)-e2*e2); C+=k*v; wc+=v;}
     F=vec4(dec(mix(l0,L/wl,min(1.,amt.x*1.6))+mix(ch0,C/wc,min(1.,amt.y*1.6))),1);}`,
   main: GEO + `
-  uniform sampler2D S,AB,MID,LUT; uniform sampler2DArray BR;
+  uniform sampler2D S,AB,MID,LUT,HT; uniform sampler2DArray BR; uniform sampler3D CUBE; uniform float cubeM,cubeN; uniform bool hcOn; uniform vec3 pL,pG,pN,pO; uniform mat3 toS,fromS;
   uniform vec4 t1,t2,t3,t4,det,vg; uniform vec2 px,wh,gr; uniform bool bw,hdr,cvt; uniform mat3 labM,labI,outM; uniform float gam,dith; uniform float scale;
   uniform float mh[8],ms[8],ml[8]; uniform vec3 gs,gm,gh; uniform float bal;
-  const int N=8; uniform int nm,show; uniform vec4 mA[N],mB[N],m1[N],m2[N]; uniform vec3 m3[N]; uniform vec2 asp;
-  float maskAt(int i,vec2 u,float y){
+  const int N=8; uniform int nm,show,showM; uniform vec4 mA[N],mB[N],m1[N],m2[N]; uniform vec3 m3[N],m5[N],mL[N]; uniform vec4 mK[N]; uniform vec2 asp;
+  float maskAt(int i,vec2 u,float y,vec3 key){
     int ty=int(mB[i].x); float m; vec2 p=u*asp;
     if(ty==1){vec2 a=mA[i].xy*asp,d=mA[i].zw*asp-a; m=1.-smoothstep(0.,1.,dot(p-a,d)/max(dot(d,d),1e-8));}
     else if(ty==2){vec2 q=p-mA[i].xy*asp; float c=cos(m3[i].z),s=sin(m3[i].z); q=vec2(c*q.x+s*q.y,-s*q.x+c*q.y)/max(mA[i].zw,1e-4);
       m=1.-smoothstep(1.-m3[i].y,1.,length(q));}
-    else m=texture(BR,vec3(u,float(i))).r;
-    if(mB[i].y>.5)m=1.-m;
+    else if(ty==5)m=1.;
+    else{m=texture(BR,vec3(u,float(i))).r; if(ty==4)m=smoothstep(mA[i].x-mA[i].z,mA[i].x+.001,m)*(1.-smoothstep(mA[i].y-.001,mA[i].y+mA[i].z,m));}
+    if(mL[i].y>.5){float so=mL[i].x,d=abs(mod(key.x-mK[i].x+540.,360.)-180.);
+      m*=(1.-smoothstep(mK[i].y,mK[i].y+4.+so*50.,d))*smoothstep(mK[i].z-.02-so*.2,mK[i].z+.001,key.y)*(1.-smoothstep(mK[i].w-.001,mK[i].w+.02+so*.3,key.y));}
+    if(mB[i].y>.5)m=1.-m; m*=mL[i].z;
     return m*smoothstep(mB[i].z-.12,mB[i].z,y+step(mB[i].z,.001))*(1.-smoothstep(mB[i].w,mB[i].w+.12,y-step(.999,mB[i].w)));
   }
   vec3 toLab(vec3 c){vec3 l=pow(max(labM*c,0.),vec3(1./3.));
@@ -83,11 +87,12 @@ const FS = {
     vec3 c=texture(S,o).rgb; float L0=log2(lum(c)+.002); vec4 ab=texture(AB,o); float base=ab.x*L0+ab.y;
     float yb=pow(clamp(exp2(base),0.,1.),.4545), ov=0.;
     // t1: poz kon parlak gölge  t2: sıcaklık ton doygunluk netlik  t3: doku pus canlılık -
-    vec4 a=t1,b=t2; vec3 d=t3.xyz; vec2 u=srcUV(o,0.);
-    for(int i=0;i<nm;i++){float m=maskAt(i,u,yb); a+=m1[i]*m; b+=m2[i]*m; d.xy+=vec2(m3[i].x,mB2(i))*m; if(i==show)ov=m;}
+    vec3 k0=toLab(c); vec3 key=vec3(mod(degrees(atan(k0.z,k0.y))+360.,360.),clamp(length(k0.yz)/(k0.x+.05)*2.2,0.,1.),k0.x);
+    vec4 a=t1,b=t2; vec3 d=t3.xyz,tc=vec3(0); vec2 u=srcUV(o,0.);
+    for(int i=0;i<nm;i++){float m=maskAt(i,u,yb,key); tc+=m5[i]*m; a+=m1[i]*m; b+=m2[i]*m; d.xy+=vec2(m3[i].x,mB2(i))*m; if(i==show)ov=m;}
     if(d.y>0.){vec3 g=sqrt(c); float t=max(.18,1.-.9*d.y*ab.z); c=max(vec3(0),(g-1.)/t+1.); c*=c;}
     else if(d.y<0.)c=mix(c,vec3(.72),-d.y*.6*(.35+.65*ab.z));
-    vec3 wb=exp2(vec3(b.x*.7+b.y*.25,-b.y*.45,-b.x*.7+b.y*.25)); wb/=lum(wb); c*=wb;
+    vec3 wb=exp2(vec3(b.x*.7+b.y*.25,-b.y*.45,-b.x*.7+b.y*.25)); wb/=lum(wb); c*=wb*exp2(tc);
     float ev=a.x, y=pow(clamp(exp2(base+ev),0.,1.),.4545);
     ev+=a.w*1.9*(1.-smoothstep(0.,.62,y))+a.z*1.7*smoothstep(.38,1.,y);
     float D=L0-base; ev+=b.w*.75*D*exp(-abs(D)*.35)*(1.-.5*smoothstep(.75,1.,y));
@@ -101,6 +106,7 @@ const FS = {
     vec3 x=clamp(enc(c),0.,1.); if(hdr)x=mix(x,x*x*(3.-2.*x),.35);
     vec3 q=1.-x; x=clamp(x+wh.y*.2*q*q*q*q+wh.x*.24*x*x*x*x,0.,1.);
     x=a.y>0.?mix(x,x*x*(3.-2.*x),min(1.,a.y)):mix(x,.46+(x-.46)*.45,min(1.,-a.y));
+    x=x*(1.+pN)+pL*(1.-x); x=clamp(pow(max(x,0.),pG)+pO,0.,1.);
     x=vec3(texture(LUT,vec2(x.r*.99902+.00049,.5)).r,texture(LUT,vec2(x.g*.99902+.00049,.5)).g,texture(LUT,vec2(x.b*.99902+.00049,.5)).b);
     vec3 lab=toLab(dec(x)); float C=length(lab.yz),h=degrees(atan(lab.z,lab.y)); h=mod(h+360.,360.);
     float dh=0.,ds=0.,dl=0.;
@@ -108,6 +114,8 @@ const FS = {
       float e=mod(h-m+540.,360.)-180., w=e<0.?1.+e/mod(m-p+360.,360.):1.-e/mod(n-m+360.,360.);
       w=smoothstep(0.,1.,w); dh+=mh[i]*w; ds+=ms[i]*w; dl+=ml[i]*w;}
     float cw=smoothstep(.01,.07,C);
+    if(hcOn){float hx=(h/360.)*.99609+.00195; vec4 v=texture(HT,vec2(hx,.25))*2.-1.,v2=texture(HT,vec2(clamp(lab.x,0.,1.)*.99609+.00195,.75))*2.-1.; float v3=texture(HT,vec2(clamp(C/.32,0.,1.)*.99609+.00195,.75)).g*2.-1.;
+      dh+=v.r*1.6*1.; ds+=v.g*(1.+step(0.,v.g)); dl+=v.b*1.2; C*=max(0.,1.+v2.r*(1.+step(0.,v2.r)))*max(0.,1.+v3*(1.+step(0.,v3)));}
     float nC=C*max(0.,1.+ds)*max(0.,1.+b.z)*(1.+d.z*(1.-smoothstep(.02,.22,C))*(1.-.35*smoothstep(35.,0.,abs(h-52.))));
     lab.x*=1.+dl*cw*(bw?.7:.4); h=radians(h+dh*32.*cw); if(bw)nC=0.;
     lab.yz=nC*vec2(cos(h),sin(h));
@@ -118,10 +126,11 @@ const FS = {
     if(vg.x!=0.){vec2 v=(o-.5)*2.; float r=length(v)/1.41421; float f=smoothstep(vg.y*.9-vg.z*.45,vg.y*.9+vg.z*.55+.02,r);
       c=vg.x<0.?c*exp2(vg.x*2.6*f):mix(c,vec3(1),vg.x*.85*f);}
     x=enc(c);
+    if(cubeM>0.){vec3 q=clamp(enc(toS*dec(x)),0.,1.); vec3 l=texture(CUBE,q*(cubeN-1.)/cubeN+.5/cubeN).rgb; x=mix(x,clamp(enc(fromS*dec(l)),0.,1.),cubeM);}
     if(gr.x>0.){vec2 p=o/px/scale/(1.+gr.y*3.); float n=vn(p)+vn(p*1.9+17.)*.6-.8; float l=lum(x); x+=n*gr.x*.26*(.25+3.*l*(1.-l));}
     if(cvt){c=clamp(outM*dec(clamp(x,0.,1.)),0.,1.); x=gam>0.?pow(c,vec3(1./gam)):enc(c);}
     x+=(hash(gl_FragCoord.xy)-.5)*dith;
-    if(show>=0)x=mix(x,vec3(.95,.12,.1),ov*.55);
+    if(show>=0){ov=clamp(ov,0.,1.); x=showM==2?vec3(ov):showM==1?mix(vec3(lum(x)*.45+.12),x,ov):mix(x,vec3(.95,.12,.1),ov*.55);}
     F=vec4(clamp(x,0.,1.),1);}`,
   copy: `uniform sampler2D S; void main(){F=texture(S,o);}`,
   screen: `uniform sampler2D S,B; uniform vec4 rect; uniform vec2 res; uniform vec3 bg; uniform float split; uniform ivec2 zone; uniform float t; void main(){
@@ -134,6 +143,37 @@ const FS = {
 };
 // Pus gidermenin maske payı m1..m3'e sığmadığı için ayrı dizi.
 FS.main = FS.main.replace('float maskAt(', 'uniform float m4[N]; float mB2(int i){return m4[i];}\n  float maskAt(');
+// Eklenen düzelticiler: önceki sonucun üstünde çalışır, maskeyi yine özgün kareden hesaplar.
+FS.node = FS.main.slice(0, FS.main.indexOf('  void main(){')) + `
+  uniform sampler2D P; uniform vec4 n1; uniform vec3 n2; uniform bool last;
+  void main(){
+    vec3 x=texelFetch(P,ivec2(gl_FragCoord.xy),0).rgb, x0=x; float yb=0.; vec3 key=vec3(0); vec2 u=srcUV(o,0.); int mi=int(n2.z);
+    if(mi>=0||show>=0){vec3 c=texture(S,o).rgb; vec4 ab=texture(AB,o); yb=pow(clamp(exp2(ab.x*log2(lum(c)+.002)+ab.y),0.,1.),.4545); vec3 k0=toLab(c); key=vec3(mod(degrees(atan(k0.z,k0.y))+360.,360.),clamp(length(k0.yz)/(k0.x+.05)*2.2,0.,1.),k0.x);}
+    if(n2.y>0.){
+      vec3 c=dec(x), wb=exp2(vec3(n1.z*.7+n1.w*.25,-n1.w*.45,-n1.z*.7+n1.w*.25)); wb/=lum(wb); c*=wb*exp2(n1.x);
+      if(n1.x>0.||n1.z!=0.||n1.w!=0.)c=mix(c,.8+.2*(1.-exp(-max(c-.8,0.)/.2)),step(.8,c)*smoothstep(0.,.05,abs(n1.x)+abs(n1.z)+abs(n1.w)));
+      x=clamp(enc(c),0.,1.); x=n1.y>0.?mix(x,x*x*(3.-2.*x),n1.y):mix(x,.46+(x-.46)*.45,-n1.y);
+      x=x*(1.+pN)+pL*(1.-x); x=clamp(pow(max(x,0.),pG)+pO,0.,1.);
+      x=vec3(texture(LUT,vec2(x.r*.99902+.00049,.5)).r,texture(LUT,vec2(x.g*.99902+.00049,.5)).g,texture(LUT,vec2(x.b*.99902+.00049,.5)).b);
+      if(hcOn||n2.x!=0.){vec3 lab=toLab(dec(x)); float C=length(lab.yz),h=mod(degrees(atan(lab.z,lab.y))+360.,360.),cw=smoothstep(.01,.07,C),nC=C*(1.+n2.x);
+        if(hcOn){vec4 v=texture(HT,vec2(h/360.*.99609+.00195,.25))*2.-1.; float a=texture(HT,vec2(clamp(lab.x,0.,1.)*.99609+.00195,.75)).r*2.-1.,b=texture(HT,vec2(clamp(C/.32,0.,1.)*.99609+.00195,.75)).g*2.-1.;
+          nC*=max(0.,1.+v.g*(1.+step(0.,v.g)))*max(0.,1.+a*(1.+step(0.,a)))*max(0.,1.+b*(1.+step(0.,b))); lab.x*=1.+v.b*1.2*cw*.4; h+=v.r*1.6*32.*cw;}
+        h=radians(h); x=clamp(enc(max(fromLab(vec3(lab.x,nC*cos(h),nC*sin(h))),0.)),0.,1.);}
+      x=mix(x0,x,n2.y*(mi>=0?maskAt(mi,u,yb,key):1.));
+    }
+    if(last){
+      if(cvt){vec3 c=clamp(outM*dec(clamp(x,0.,1.)),0.,1.); x=gam>0.?pow(c,vec3(1./gam)):enc(c);}
+      x+=(hash(gl_FragCoord.xy)-.5)*dith;
+      if(show>=0){float ov=clamp(maskAt(show,u,yb,key),0.,1.); x=showM==2?vec3(ov):showM==1?mix(vec3(lum(x)*.45+.12),x,ov):mix(x,vec3(.95,.12,.1),ov*.55);}
+    }
+    F=vec4(clamp(x,0.,1.),1);}`;
+// Yapay zekâ maskesinin kenarı: önce daralt ya da genişlet, sonra yumuşat (değerler uzun kenarın on binde 2'ü).
+function soften({ w, h, data }, fe, ed) {
+  const blur = (a, r) => { const box = (s, n, m, st, up) => { const o = new Float32Array(s.length), k = 2 * r + 1; for (let j = 0; j < m; j++) { const at = i => s[j * up + Math.max(0, Math.min(n - 1, i)) * st]; let q = 0; for (let i = -r; i <= r; i++) q += at(i); for (let i = 0; i < n; i++) { o[j * up + i * st] = q / k; q += at(i + r + 1) - at(i - r); } } return o; }; for (let i = 0; i < 2; i++) a = box(box(a, w, h, 1, w), h, w, w, 1); return a; };
+  let a = Float32Array.from(data, v => v / 255); const u = Math.max(w, h) * .0002, px = v => Math.max(1, Math.round(Math.abs(v) * u));
+  if (ed) { const c = ed > 0 ? .12 : .88; a = blur(a, px(ed)).map(v => Math.max(0, Math.min(1, (v - c) * 5 + .5))); } if (fe) a = blur(a, px(fe));
+  return { w, h, data: Uint8Array.from(a, v => v * 255 + .5) };
+}
 const VS = `#version 300 es
 uniform vec4 quad,oR; out vec2 o; void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1); o=oR.z>0.?oR.xy+p*oR.zw:p; vec2 q=quad.z>0.?quad.xy+p*quad.zw:p; gl_Position=vec4(q*2.-1.,0,1);}`;
 
@@ -150,7 +190,8 @@ export class Engine {
     this.deep = !!gl.getExtension('EXT_color_buffer_float'); this.lutFine = !!gl.getExtension('OES_texture_float_linear');
     this.max = Math.min(8192, gl.getParameter(gl.MAX_TEXTURE_SIZE));
     this.progs = {}; this.sets = {}; this.vao = gl.createVertexArray();
-    this.lut = gl.createTexture(); this.lutKey = '';
+    this.memo = { c: new Map(), h: new Map() }; this.cubes = new Map(); this.one = null;
+    this.noCube = this.cubeTex({ n: 2, data: new Float32Array(24) });
     this.noBrush = this.brushTex(1, 1);
   }
   prog(n) {
@@ -177,8 +218,8 @@ export class Engine {
     for (const k in un) {
       if (!u[k] || k === 'oR') continue;
       const [l, t] = u[k], v = un[k];
-      if (t === gl.SAMPLER_2D || t === gl.SAMPLER_2D_ARRAY) {
-        gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(t === gl.SAMPLER_2D ? gl.TEXTURE_2D : gl.TEXTURE_2D_ARRAY, v.tex || v); gl.uniform1i(l, unit++);
+      if (t === gl.SAMPLER_2D || t === gl.SAMPLER_2D_ARRAY || t === gl.SAMPLER_3D) {
+        gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(t === gl.SAMPLER_2D ? gl.TEXTURE_2D : t === gl.SAMPLER_3D ? gl.TEXTURE_3D : gl.TEXTURE_2D_ARRAY, v.tex || v); gl.uniform1i(l, unit++);
       } else if (t === gl.FLOAT) Array.isArray(v) ? gl.uniform1fv(l, v) : gl.uniform1f(l, v);
       else if (t === gl.FLOAT_VEC2) gl.uniform2fv(l, v); else if (t === gl.FLOAT_VEC3) gl.uniform3fv(l, v);
       else if (t === gl.FLOAT_VEC4) gl.uniform4fv(l, v); else if (t === gl.FLOAT_MAT3) gl.uniformMatrix3fv(l, false, v); else if (t === gl.INT_VEC2) gl.uniform2iv(l, v);
@@ -255,15 +296,15 @@ export class Engine {
   }
   // Fırça katmanları: yalnız yeni eklenen parçaları çizer, geri alma olursa baştan kurar.
   brushes(s, masks) {
-    if (!masks.some(m => m.type === 'brush')) return this.noBrush;
-    const gl = this.gl, long = Math.max(s.w, s.h), k = Math.min(1, 1400 / long);
+    if (!masks.some(m => m.type === 'brush' || m.type === 'ai')) return this.noBrush;
+    const gl = this.gl, long = Math.max(s.w, s.h), k = Math.min(1, 1600 / long);
     const b = s.brush ||= this.brushTex(Math.max(1, Math.round(s.w * k)), Math.max(1, Math.round(s.h * k)));
     masks.forEach((m, i) => {
-      if (m.type !== 'brush') return;
+      if (m.type !== 'brush' && m.type !== 'ai') return; const mat = m.type === 'ai' && s.mats?.[m.mat];
       const now = m.strokes.map(x => [x.id, x.pts.length]), old = s.layers[i];
-      const ext = old && old.id === m.id && old.st.length <= now.length && old.st.every((x, j) => x[0] === now[j][0] && (x[1] === now[j][1] || (j === old.st.length - 1 && x[1] < now[j][1])));
+      const kid = m.id + (m.mat || '') + ',' + (m.fe || 0) + ',' + (m.ed || 0), ext = old && old.id === kid && old.mat === mat && old.st.length <= now.length && old.st.every((x, j) => x[0] === now[j][0] && (x[1] === now[j][1] || (j === old.st.length - 1 && x[1] < now[j][1])));
       gl.bindFramebuffer(gl.FRAMEBUFFER, b.fbo); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, b.tex, 0, i);
-      if (!ext) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+      if (!ext) { gl.viewport(0, 0, b.w, b.h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); if (mat) { const t = this.grey(m.fe || m.ed ? soften(mat, m.fe || 0, m.ed || 0) : mat); this.pass('mat', b, { S: t }); gl.deleteTexture(t); } }
       gl.enable(gl.BLEND);
       m.strokes.forEach((st, j) => {
         const from = ext ? (old.st[j] ? old.st[j][1] : 0) : 0; if (from >= st.pts.length) return;
@@ -278,20 +319,78 @@ export class Engine {
         }
       });
       gl.blendEquation(gl.FUNC_ADD); gl.disable(gl.BLEND);
-      s.layers[i] = { id: m.id, st: now };
+      s.layers[i] = { id: kid, mat, st: now };
     });
     return b;
   }
+  grey({ w, h, data }) { const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, data); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); this.params(false); return t; }
+  // 3B LUT: n³ adet RGB (kırmızı en hızlı değişen).
+  cubeTex({ n, data }) {
+    const gl = this.gl, t = gl.createTexture(), T = gl.TEXTURE_3D, d = new Float32Array(n ** 3 * 4); for (let i = 0; i < n ** 3; i++) { d.set(data.subarray(i * 3, i * 3 + 3), i * 4); d[i * 4 + 3] = 1; }
+    gl.bindTexture(T, t); gl.texImage3D(T, 0, gl.RGBA16F, n, n, n, 0, gl.RGBA, gl.FLOAT, d); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(T, k, gl.LINEAR); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(T, k, gl.CLAMP_TO_EDGE); return { tex: t, n };
+  }
+  addCube(id, cube) { this.cubes.set(id, this.cubeTex(cube)); }
+  bends(hc) {
+    const key = JSON.stringify(hc), [ht, old] = this.keep('h', key); if (old) return ht; const gl = this.gl, f = [bendFn(hc.hh, 1), bendFn(hc.hs, 1), bendFn(hc.hl, 1), bendFn(hc.ls), bendFn(hc.ss)], d = new Float32Array(2048);
+    for (let i = 0; i < 256; i++) { const x = i / 255; d.set([f[0](x), f[1](x), f[2](x), 1], i * 4); d.set([f[3](x), f[4](x), 0, 1], 1024 + i * 4); }
+    gl.bindTexture(gl.TEXTURE_2D, ht); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 256, 2, 0, gl.RGBA, gl.FLOAT, d); this.params(false); return ht;
+  }
+  // Renk ayarlarını .cube tablosuna döker; yalnız her pikselde aynı olan ayarlar girer (maske, netlik, gren girmez).
+  toCube(e, n = 33) {
+    const gl = this.gl, w = n * n, t = gl.createTexture(), a = gl.createTexture(), d = new Float32Array(w * n * 4), dec = v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+    for (let b = 0, i = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++, i += 4) d.set([dec(r / (n - 1)), dec(g / (n - 1)), dec(b / (n - 1)), 1], i);
+    gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, n, 0, gl.RGBA, gl.FLOAT, d); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+    gl.bindTexture(gl.TEXTURE_2D, a); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array([1, 0, 0, 1])); this.params(false);
+    const flat = { ...active(e), masks: [], tex: 0, cla: 0, deh: 0, vig: 0, grain: 0, sharp: 0, nrl: 0, nrc: 0, spots: [], crop: { x: 0, y: 0, w: 1, h: 1 }, ang: 0, rot: 0, fx: false, fy: false, pv: 0, ph: 0, dist: 0, ca: 0 }, s = { w, h: n, layers: [] }, out = this.target(w, n, 'd');
+    const un = { ...this.uniforms(s, flat, mapper(flat, w, n), { w, h: n, show: -1, showM: 0, cs: 'srgb' }), S: t, AB: a, MID: a, dith: 0 }, ns = this.live({ ...flat, nodes: (flat.nodes || []).filter(x => !x.mask) }), tmp = [this.target(w, n, 'd'), this.target(w, n, 'd'), this.target(w, n, 'd')];
+    if (ns.length) { this.pass('main', tmp[2], un); this.tail(ns, flat, un, tmp[2], i => tmp[i % 2], out); } else this.pass('main', out, un); tmp.forEach(x => this.free(x));
+    const f = new Float32Array(w * n * 4), o = new Float32Array(n ** 3 * 3); gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo); gl.readPixels(0, 0, w, n, gl.RGBA, gl.FLOAT, f); for (let i = 0; i < n ** 3; i++) o.set(f.subarray(i * 4, i * 4 + 3), i * 3);
+    this.free(out); gl.deleteTexture(t); gl.deleteTexture(a); return { n, data: o };
+  }
+  // Her düzelticinin kendi eğri dokusu olur; en eskisi yeniden kullanılır.
+  keep(kind, key) { const m = this.memo[kind]; let t = m.get(key); if (t) { m.delete(key); m.set(key, t); return [t, true]; } if (m.size >= 20) { const k = m.keys().next().value; t = m.get(k); m.delete(k); } else t = this.gl.createTexture(); m.set(key, t); return [t, false]; }
+  // Düzeltici geçişleri. first: ana geçişin çıktısı (kodlanmış, çalışma uzayında); final(): son hedef.
+  tail(list, e, un, first, mid, last, oR) {
+    const q = v => v / 100, ch = (a, f) => [1, 2, 3].map(i => f(a[0] + a[i])); let P = first;
+    list.forEach((n, i) => { const end = i === list.length - 1, t = end ? last : mid(i), hc = n.hc || {}; this.pass('node', t, { ...un, ...(oR ? { oR } : {}), P, last: end, n1: [n.exp, q(n.con), q(n.temp), q(n.tint)], n2: [q(n.sat), q(n.op), n.mask ? e.masks.findIndex(m => m.id === n.mask) : -1], LUT: this.curves(n.curve), HT: this.bends(hc), hcOn: Object.values(hc).some(p => p.length), pL: ch(n.prim.lift, v => v), pG: ch(n.prim.gamma, v => 2 ** -v), pN: ch(n.prim.gain, v => v), pO: ch(n.prim.off, v => v) }); P = t; }); return P;
+  }
+  // Kapalı, güçsüz ya da maskesi silinmiş düzeltici atlanır.
+  live(e) { return (e.nodes || []).filter(n => !n.off && n.op > 0 && (!n.mask || e.masks.some((m, i) => i < 8 && m.id === n.mask && !m.off))).slice(0, 12); }
   curves(c) {
-    const key = JSON.stringify(c); if (key === this.lutKey) return this.lut;
+    const key = JSON.stringify(c), [lut, old] = this.keep('c', key); if (old) return lut;
     const gl = this.gl, m = curveFn(c.m), f = [curveFn(c.r), curveFn(c.g), curveFn(c.b)], d = new Float32Array(4096);
     for (let i = 0; i < 1024; i++) { const v = m(i / 1023); for (let k = 0; k < 3; k++) d[i * 4 + k] = f[k](v); d[i * 4 + 3] = 1; }
-    gl.bindTexture(gl.TEXTURE_2D, this.lut); gl.texImage2D(gl.TEXTURE_2D, 0, this.lutFine ? gl.RGBA32F : gl.RGBA16F, 1024, 1, 0, gl.RGBA, gl.FLOAT, d); this.params(false);
-    this.lutKey = key; return this.lut;
+    gl.bindTexture(gl.TEXTURE_2D, lut); gl.texImage2D(gl.TEXTURE_2D, 0, this.lutFine ? gl.RGBA32F : gl.RGBA16F, 1024, 1, 0, gl.RGBA, gl.FLOAT, d); this.params(false);
+    return lut;
   }
-  render(s, e, { w, h, set: sn, full = false, show = -1, cs = 'srgb', strip = null }) {
+  uniforms(s, e, map, { w, h, show, showM, cs }) {
+    const q = v => v / 100, M = e.masks.slice(0, 8), long = Math.max(s.w, s.h);
+    const fl = f => { const r = M.flatMap(f), n = M.length ? r.length / M.length : 1; while (r.length < 8 * n) r.push(0); return r; };
+    const ws = s.space || 'srgb', wk = working(ws), G = this.geo(map, e), px = [1 / w, 1 / h], scale = Math.max(w / map.w, 1e-3), hc = e.hc || {}, P = e.prim || PRIM(), cube = e.lut?.id && e.lut.mix ? this.cubes.get(e.lut.id) : null;
+    const ch = (a, f) => [1, 2, 3].map(i => f(a[0] + a[i])), tint = c => { const [h, s] = c || [0, 0], a = h * Math.PI / 180; return [104, 224, 344].map(t => Math.cos(a - t * Math.PI / 180) * s / 100 * .55); };
+    const br = this.brushes(s, M), lut = this.curves(e.curve);
+    const un = {
+      LUT: lut, BR: br, HT: this.bends(hc), hcOn: Object.values(hc).some(p => p.length), CUBE: cube || this.noCube, cubeM: cube ? q(e.lut.mix) : 0, cubeN: cube?.n || 2, toS: gl3(convert(ws, 'srgb')), fromS: gl3(convert('srgb', ws)),
+      pL: ch(P.lift, v => v), pG: ch(P.gamma, v => 2 ** -v), pN: ch(P.gain, v => v), pO: ch(P.off, v => v), ...G, px, scale, bw: e.bw, hdr: !!s.hdr, ...wk, cvt: ws !== cs, outM: gl3(convert(ws, cs)), gam: SPACES[cs].gam,
+      t1: [e.exp, q(e.con), q(e.hi), q(e.sh)], t2: [q(e.temp), q(e.tint), q(e.sat), q(e.cla)], t3: [q(e.tex), q(e.deh), q(e.vib), 0],
+      wh: [q(e.wh), q(e.bl)], det: [q(e.sharp), e.srad, q(e.smask), 0], vg: [q(e.vig), q(e.vmid), q(e.vfea), 0], gr: [q(e.grain), q(e.gsize)],
+      mh: e.mix.h.map(q), ms: e.mix.s.map(q), ml: e.mix.l.map(q),
+      gs: [e.grade.s[0], q(e.grade.s[1]), q(e.grade.s[2])], gm: [e.grade.m[0], q(e.grade.m[1]), q(e.grade.m[2])], gh: [e.grade.h[0], q(e.grade.h[1]), q(e.grade.h[2])], bal: -q(e.grade.bal),
+      nm: M.length, show, showM, asp: [s.w / long, s.h / long],
+    };
+    if (M.length) Object.assign(un, {
+      mA: fl(m => m.type === 'linear' ? [m.x0, m.y0, m.x1, m.y1] : m.type === 'radial' ? [m.x, m.y, m.rx, m.ry] : [q(m.d0 ?? 0), q(m.d1 ?? 100), q(m.ds ?? 15), 0]),
+      mB: fl(m => [m.mat === 'depth' ? 4 : { linear: 1, radial: 2, brush: 3, ai: 3, key: 5 }[m.type], +m.inv, q(m.lo), q(m.hi2)]),
+      m1: fl(m => [m.exp, q(m.con), q(m.hi), q(m.sh)]), m2: fl(m => [q(m.temp), q(m.tint), q(m.sat), q(m.cla)]),
+      m3: fl(m => [q(m.tex), q(m.fea ?? 50), m.a || 0]), m4: fl(m => [q(m.deh)]), m5: fl(m => tint(m.col)), mK: fl(m => m.key ? [m.key.h, m.key.w, q(m.key.s0), q(m.key.s1)] : [0, 0, 0, 0]), mL: fl(m => [q(m.key?.so ?? 0), +!!m.key, m.off ? 0 : q(m.op ?? 100)]),
+    });
+    return un;
+  }
+  geo(map, e) { return { R: [map.Rw, map.Rh], crop: [map.c.x, map.c.y, map.c.w, map.c.h], g1: [map.co, map.si, map.pv, map.ph], g2: [map.zoom, map.di, e.ca / 100 * .004], g3: [+e.fx, +e.fy, e.rot] }; }
+  render(s, e, { w, h, set: sn, full = false, show = -1, showM = 0, cs = 'srgb', strip = null }) {
+    e = active(e);
     const S = this.sets[sn] ||= { t: {} }, map = mapper(e, s.w, s.h, full), src = this.healed(s, e.spots), ws = s.space || 'srgb', wk = working(ws);
-    const G = { R: [map.Rw, map.Rh], crop: [map.c.x, map.c.y, map.c.w, map.c.h], g1: [map.co, map.si, map.pv, map.ph], g2: [map.zoom, map.di, e.ca / 100 * .004], g3: [+e.fx, +e.fy, e.rot] };
+    const G = this.geo(map, e);
     const key = JSON.stringify([s.id, G, w, h, e.spots]);
     if (S.key !== key) {
       this.pass('geo', this.get(S, 'T', w, h), { S: src, ...G });
@@ -305,48 +404,34 @@ export class Engine {
       this.pass('geo', n, { S: src, ...G }); this.pass('stats', m, { S: n, LW: wk.LW }); bl(m, n, Math.max(.6, Math.max(mw, mh) * .0022));
       S.key = key; S.nr = '';
     }
-    let T = S.t.T; const px = [1 / w, 1 / h], scale = Math.max(w / map.w, 1e-3);
+    let T = S.t.T; const px = [1 / w, 1 / h];
     if (e.nrl || e.nrc) {
       const k = e.nrl + ',' + e.nrc, N = this.get(S, 'N', w, h);
       if (S.nr !== k) { this.pass('nr', N, { S: T, LW: wk.LW, px, amt: [e.nrl / 100, e.nrc / 100] }); S.nr = k; }
       T = N;
     }
-    const q = v => v / 100, M = e.masks.slice(0, 8), long = Math.max(s.w, s.h);
-    const fl = f => { const r = M.flatMap(f), n = M.length ? r.length / M.length : 1; while (r.length < 8 * n) r.push(0); return r; };
-    const br = this.brushes(s, M), lut = this.curves(e.curve);
-    const un = {
-      S: T, AB: S.t.ab, MID: S.t.m, LUT: lut, BR: br, ...G, px, scale, bw: e.bw, hdr: !!s.hdr, ...wk, cvt: ws !== cs, outM: gl3(convert(ws, cs)), gam: SPACES[cs].gam, dith: strip ? 1 / 65535 : 1 / 255,
-      t1: [e.exp, q(e.con), q(e.hi), q(e.sh)], t2: [q(e.temp), q(e.tint), q(e.sat), q(e.cla)], t3: [q(e.tex), q(e.deh), q(e.vib), 0],
-      wh: [q(e.wh), q(e.bl)], det: [q(e.sharp), e.srad, q(e.smask), 0], vg: [q(e.vig), q(e.vmid), q(e.vfea), 0], gr: [q(e.grain), q(e.gsize)],
-      mh: e.mix.h.map(q), ms: e.mix.s.map(q), ml: e.mix.l.map(q),
-      gs: [e.grade.s[0], q(e.grade.s[1]), q(e.grade.s[2])], gm: [e.grade.m[0], q(e.grade.m[1]), q(e.grade.m[2])], gh: [e.grade.h[0], q(e.grade.h[1]), q(e.grade.h[2])], bal: -q(e.grade.bal),
-      nm: M.length, show, asp: [s.w / long, s.h / long],
-    };
-    if (M.length) Object.assign(un, {
-      mA: fl(m => m.type === 'linear' ? [m.x0, m.y0, m.x1, m.y1] : m.type === 'radial' ? [m.x, m.y, m.rx, m.ry] : [0, 0, 0, 0]),
-      mB: fl(m => [{ linear: 1, radial: 2, brush: 3 }[m.type], +m.inv, q(m.lo), q(m.hi2)]),
-      m1: fl(m => [m.exp, q(m.con), q(m.hi), q(m.sh)]), m2: fl(m => [q(m.temp), q(m.tint), q(m.sat), q(m.cla)]),
-      m3: fl(m => [q(m.tex), q(m.fea ?? 50), m.a || 0]), m4: fl(m => [q(m.deh)]),
-    });
+    const un = { S: T, AB: S.t.ab, MID: S.t.m, ...this.uniforms(s, e, map, { w, h, show, showM, cs }), dith: strip ? 1 / 65535 : 1 / 255 };
+    const ns = this.live(e), raw = ns.length ? { cvt: false, dith: 0, show: -1 } : {};
     if (strip) { // 16 bit dışa aktarma: 32 bit kayan noktalı şeritler hâlinde
       const gl = this.gl;
       for (let y = 0; y < h; y += 256) {
-        const n = Math.min(256, h - y), t = this.get(S, 'd', w, n, 'd'); this.pass('main', t, { ...un, oR: [0, y / h, 1, n / h] });
-        const f = new Float32Array(w * n * 4), o = new Uint16Array(w * n * 3); gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo); gl.readPixels(0, 0, w, n, gl.RGBA, gl.FLOAT, f);
+        const n = Math.min(256, h - y), t = this.get(S, 'd', w, n, 'd'), oR = [0, y / h, 1, n / h]; this.pass('main', t, { ...un, ...raw, oR }); const z = ns.length ? this.tail(ns, e, un, t, i => this.get(S, i % 2 ? 'd2' : 'd1', w, n, 'd'), this.get(S, 'dz', w, n, 'd'), oR) : t;
+        const f = new Float32Array(w * n * 4), o = new Uint16Array(w * n * 3); gl.bindFramebuffer(gl.FRAMEBUFFER, z.fbo); gl.readPixels(0, 0, w, n, gl.RGBA, gl.FLOAT, f);
         for (let i = 0, k = 0; i < f.length; i += 4) { o[k++] = f[i] * 65535 + .5; o[k++] = f[i + 1] * 65535 + .5; o[k++] = f[i + 2] * 65535 + .5; } strip(o, n);
       } return null;
     }
-    const out = this.get(S, 'out', w, h, 'b'); this.pass('main', out, un);
+    const out = this.get(S, 'out', w, h, 'b'); if (!ns.length) { this.pass('main', out, un); return out; }
+    const first = this.get(S, 'p0', w, h); this.pass('main', first, { ...un, ...raw }); this.tail(ns, e, un, first, i => this.get(S, i % 2 ? 'p2' : 'p1', w, h), out);
     return out;
   }
   read(t, x = 0, y = 0, w = t.w, h = t.h) {
     const gl = this.gl, d = new Uint8Array(w * h * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo); gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, d); return d;
   }
-  histogram(out) {
-    const k = Math.min(1, 300 / Math.max(out.w, out.h)), S = this.sets.hist ||= { t: {} };
+  histogram(out, max = 300) {
+    const k = Math.min(1, max / Math.max(out.w, out.h)), S = this.sets.hist ||= { t: {} };
     const t = this.get(S, 'h', Math.max(1, Math.round(out.w * k)), Math.max(1, Math.round(out.h * k)), 'b');
-    this.pass('copy', t, { S: out }); return this.read(t);
+    this.pass('copy', t, { S: out }); const d = this.read(t); d.w = t.w; d.h = t.h; return d;
   }
   toCanvas(out) {
     const c = document.createElement('canvas'); c.width = out.w; c.height = out.h; const x = c.getContext('2d');
@@ -354,44 +439,4 @@ export class Engine {
     return c;
   }
   present(out, before, un) { this.pass('screen', null, { S: out, B: before || out, res: [this.canvas.width, this.canvas.height], ...un }); }
-
-  // Örnek kareler: hiçbir yerden indirilmez, burada çizilir.
-  sample(v, w, h) {
-    FS.sample = SAMPLE; const S = this.sets.smp ||= { t: {} }, t = this.get(S, 's', w, h, 'b');
-    this.pass('sample', t, { v, A: w / h }); const c = this.toCanvas(t); this.freeSet('smp'); return c;
-  }
 }
-
-const SAMPLE = `uniform float v,A;
-float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
-float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<7;i++){s+=a*n2(p);p=p*2.03+vec2(17.1,9.2);a*=.5;}return s;}
-float ridge(float x,float k){float s=0.,a=.5,f=1.;for(int i=0;i<8;i++){s+=a*(1.-abs(2.*n2(vec2(x*f+k*7.3,k*3.1))-1.));f*=2.07;a*=.47;}return s;}
-vec3 sky(vec2 p,vec2 sun){
-  vec3 top=v<.5?vec3(.10,.17,.36):v<1.5?vec3(.46,.55,.62):vec3(.10,.30,.62), low=v<.5?vec3(.95,.52,.28):v<1.5?vec3(.80,.80,.76):vec3(.70,.80,.86);
-  float h=clamp(p.y/.62,0.,1.); vec3 c=mix(top,low,pow(h,v<.5?2.4:1.5));
-  float cl=smoothstep(.42,.78,fbm(vec2(p.x*2.2+p.y*1.4,p.y*7.+v*4.))); vec3 cc=v<.5?mix(vec3(.30,.22,.36),vec3(1.,.60,.38),h):v<1.5?vec3(.86):vec3(.97);
-  c=mix(c,cc,cl*(v>1.5?.85:.6)*smoothstep(0.,.12,p.y+.05));
-  float d=length((p-sun)*vec2(1,1)); vec3 sc=v<.5?vec3(1.,.72,.4):vec3(1.,.96,.88);
-  return c+sc*(exp(-d*d*900.)*1.2+exp(-d*7.)*.42)*(v>1.5?.5:1.);
-}
-vec3 land(vec2 p,vec2 sun){
-  vec3 c=sky(p,sun); vec3 haze=v<.5?vec3(.80,.46,.36):v<1.5?vec3(.76,.78,.76):vec3(.62,.74,.84);
-  for(int i=0;i<6;i++){float f=float(i),z=f/5.;
-    float hh=.60-.27*(1.-z)*ridge(p.x*(1.1+f*.35)+f*3.7,f+v*2.+1.)+.05*z-(1.-z)*.02+z*.02;
-    float tr=i>3?(.012+.016*n2(vec2(p.x*(150.-f*14.),f)))*smoothstep(.2,.9,n2(vec2(p.x*(230.-f*20.),f+3.))):0.;
-    float e=hh-tr; float m=smoothstep(e-.0009,e+.0009,p.y);
-    float dep=(p.y-e); float g=fbm(vec2(p.x*26.+f*9.,p.y*46.-p.x*14.)); float g2=fbm(vec2(p.x*120.,p.y*170.+f));
-    vec3 rock=v<.5?vec3(.13,.11,.17):v<1.5?vec3(.10,.15,.13):vec3(.20,.25,.16); if(i<3)rock=mix(rock,v>1.5?vec3(.42,.42,.44):rock*1.3,.7);
-    rock*=.45+1.3*g*(.6+.8*g2); float sn=(v>1.5||v<.5)&&i<2?smoothstep(.52,.62,g+.35-dep*4.2):0.; rock=mix(rock,v<.5?vec3(.86,.56,.52):vec3(.95),sn*.75);
-    float light=clamp(1.-abs(p.x-sun.x)*1.1,0.,1.); rock+=haze*light*.10*(1.-z)*g;
-    vec3 q=mix(haze,rock,.16+.84*pow(z,.75)); q=mix(q,haze,smoothstep(0.,.16,dep)*(1.-z)*(v>.5&&v<1.5?.95:.55));
-    c=mix(c,q,m);}
-  return c;
-}
-void main(){vec2 p=vec2(o.x*A,o.y); vec2 sun=vec2(A*(v<.5?.66:v<1.5?.36:.8),v<.5?.415:.2); float wl=.665; vec3 c;
-  if(p.y<wl)c=land(p,sun);
-  else{float d=(p.y-wl)/(1.-wl); float k=.0016+d*.012; float w=(fbm(vec2(p.x*5./(d+.12),pow(d,.5)*62.))-.5);
-    vec2 r=vec2(p.x+w*k*3.,wl-(p.y-wl)*1.18+w*k*7.); c=land(r,sun)*vec3(.70,.76,.82); c=mix(c,v<.5?vec3(.05,.08,.15):v<1.5?vec3(.28,.34,.34):vec3(.03,.16,.24),.18+.5*d*d);
-    float gl=smoothstep(.62,.9,fbm(vec2(p.x*26.,d*90.)))*exp(-abs(p.x-sun.x)*(5.-3.*d)); c+=(v<.5?vec3(1.,.6,.32):vec3(.8))*gl*.55;
-    float sh=.93+.05*n2(vec2(p.x*3.,2.))+.03*fbm(vec2(p.x*20.,1.)); float st=smoothstep(sh-.004,sh+.006,p.y+.035*pow(abs(o.x-.45)*2.,2.)); float g=fbm(p*vec2(60,120)); c=mix(c,vec3(.10,.09,.08)*(.3+1.7*g),st);}
-  c=mix(c,vec3(lum(c)),.12)*.82+.03; c+=(hash(gl_FragCoord.xy)-.5)*.014; F=vec4(clamp(c,0.,1.),1);}`;
