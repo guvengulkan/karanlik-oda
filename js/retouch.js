@@ -84,7 +84,6 @@ function skinPass(out, Y, A, P, F, w, h, fw) {
 function dustPass(out, Y, person, w, h, L) {
   const n = w * h, s1 = Math.max(1, .0012 * L), s2 = .014 * L, sv = .006 * L, m1 = gauss(Y, w, h, sv), m2 = gauss(mul(Y, Y), w, h, sv), flat = new Float32Array(n), calm = new Uint8Array(n);
   for (let i = 0; i < n; i++) { const sd = Math.sqrt(Math.max(0, m2[i] - m1[i] * m1[i])); calm[i] = sd < .012 ? 1 : 0; flat[i] = sd < .01 && m1[i] > .18 && !(person && person[i] > .3) ? 1 : 0; }
-  if (out.log) { const v = []; for (let i = 0; i < n; i += 97) v.push(Math.sqrt(Math.max(0, m2[i] - m1[i] * m1[i]))); v.sort((x, y) => x - y); out.log.push(['dust-sd', ...[.05, .1, .25, .5, .75].map(q => +v[Math.floor(q * v.length)].toFixed(4))]); }
   const wide = gauss(flat, w, h, .02 * L), zone = new Uint8Array(n); let area = 0; for (let i = 0; i < n; i++) if (wide[i] > .8 && !(person && person[i] > .3)) { zone[i] = 1; area++; }
   if (area < n * .04) { out.log?.push(['dust: düz alan yok', +(area / n).toFixed(3)]); return; } const g1 = gauss(Y, w, h, s1), g2 = gauss(Y, w, h, s2), dy = new Float32Array(n); for (let i = 0; i < n; i++) dy[i] = g2[i] - g1[i];
   const sy = Math.max(.0025, spread(dy, zone, n)), z = new Float32Array(n), hit = new Uint8Array(n), t = Math.max(6 * sy, .02); for (let i = 0; i < n; i++) if (dy[i] > t && m1[i] > .18 && !(person && person[i] > .3)) { hit[i] = 1; z[i] = dy[i] / sy; }

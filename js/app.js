@@ -288,7 +288,7 @@ function deck() {
 const aiChips = () => [chip('Sahneyi derecelendir', aiScene, undefined, { hot: 1, id: 'aiscene2' }), chip('Otomatik rötuş', aiRetouch, undefined, { id: 'airet2' })];
 function dAI() {
   if (aiRef?.kind === 'ret' && aiRef.p === cur && cur.rt) dial.use({ id: 'ai', items: [{ k: 's', name: 'Rötuş gücü', min: 0, max: 100, unit: 5, def: 60, get: () => aiRef?.s ?? 60, set: v => strength(v), end: () => strength(aiRef.s, true) }] });
-  else hintOn('Gökyüzü, konu ve cildi bulup ışığı dengeler ya da lekeleri iyileştirir. Fotoğraf bu cihazda kalır.');
+  else hintOn('Tek dokunuşla ışığı dengele ya da lekeleri iyileştir. Fotoğraf bu cihazda kalır.');
   chips(...aiChips());
 }
 function pAI() { panel.append(el('div', { className: 'aip' }, ...aiChips()), el('p', { className: 'hint', textContent: 'Sahneyi derecelendir gökyüzünü, konuyu ve cildi bulur, ışıklarını ölçüp her bölgeyi ayrı dengeler. Otomatik rötuş ciltteki lekeleri ve düz alanlardaki tozu iyileştirir. Fotoğraf bu cihazda kalır; sonuç geri alınabilir.' })); }

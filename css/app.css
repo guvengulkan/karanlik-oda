@@ -334,7 +334,7 @@ body.simple h1{background:none;padding:0 4px;font-size:21px}
 body.simple #film{left:0;top:53px;bottom:0;width:88px;padding:12px 0 116px;background:var(--panel);align-items:center;border-right:1px solid #111}
 body.simple .fr>button{width:64px;height:64px;border-radius:5px;border:1px solid var(--line)}body.simple .fr>button[aria-current=true]{border:2px solid var(--mint)}
 body.simple #rail{right:0;top:53px;bottom:auto;width:var(--side);height:58px;background:var(--panel);border-left:1px solid #111}
-body.simple #rail button{height:58px;border:0;border-radius:0;background:none;color:var(--dim)}body.simple #rail button:hover{color:#fff}body.simple #rail button[aria-pressed=true]{color:var(--mint);background:none;box-shadow:inset 0 -2px var(--mint)}
+body.simple #rail button{height:58px;font-size:13px;font-stretch:82%;border:0;border-radius:0;background:none;color:var(--dim)}body.simple #rail button:hover{color:#fff}body.simple #rail button[aria-pressed=true]{color:var(--mint);background:none;box-shadow:inset 0 -2px var(--mint)}
 body.simple aside{right:0;top:111px;bottom:0;width:var(--side);gap:0;background:var(--panel);border-left:1px solid #111;border-top:1px solid var(--line);pointer-events:auto}
 body.simple aside>*{border:0;border-radius:0;background:none}
 body.simple #top{padding:12px 16px 6px}body.simple #zones,body.simple #desk{display:none}
@@ -346,7 +346,7 @@ body.simple #stage{left:89px;right:calc(var(--side) + 1px);top:53px}body.simple.
 .aip{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 0 4px}.aip button{min-height:44px}
 
 /* Telefon: yapay zekâ ilk sekme; dokunma hedefleri en az 40 piksel. */
-.phone #rail,.phone.dialing #rail{grid-template-columns:repeat(7,1fr)}.phone #rail .ai svg{color:var(--mint)}
+.phone #rail,.phone.dialing #rail{grid-template-columns:repeat(7,1fr)}.low #rail,.low.dialing #rail{grid-template-columns:1fr;grid-template-rows:repeat(7,1fr)}.phone #rail .ai svg{color:var(--mint)}
 .phone #chips button{min-height:40px;height:40px}.phone #chips .ic{width:40px}.phone header .ic,.phone #add,.phone #shots{width:40px;height:40px;min-height:40px}.phone #export{min-height:40px;height:40px}
-.phone #aibar{grid-template-columns:1fr;width:calc(100vw - 12px);padding:8px 8px 8px 12px;gap:6px}.phone #aibar .acts{flex-wrap:wrap}.phone #aibar input[type=range]{flex:1;min-width:90px}.phone #aibar small{display:none}
+.phone #aibar{grid-template-columns:1fr;width:calc(100vw - 12px);padding:8px 8px 8px 12px;gap:6px}.phone #aibar p{padding-right:40px;font-size:14px}.phone #aibar .acts{flex-wrap:wrap}.phone #aibar .acts button:not(.ic){flex:1}.phone #aibar .ic{position:absolute;top:2px;right:2px}.phone #aibar input[type=range]{flex:1;min-width:90px}.phone #aibar output{margin-right:0}.phone #aibar small,.phone.dialing #aibar :is(label,input,output){display:none}
 .phone #more #bar2{gap:6px}
