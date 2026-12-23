@@ -55,9 +55,18 @@ export function analyse(d, w, h, parts, log) {
   out.spots.sort((a, b) => b.z - a.z); return out;
 }
 
+// Belirgin kırmızı bir leke, kendisi de "yüz hattı" sayılıp dışarıda kalmasın diye hatlar, böyle noktalar çevresinin rengiyle doldurulduktan sonra aranır.
+function calmed(Y, A, P, F, w, h, fw) {
+  if (!F) return [Y, A]; const n = w * h, sf = Math.max(.8, .004 * fw), sg = .03 * fw, gp = gauss(P, w, h, sg), a1 = gauss(A, w, h, sf), Ag = within(A, P, gp, w, h, sg), Yg = within(Y, P, gp, w, h, sg), z = new Float32Array(n), hit = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (F[i] > .6 && P[i] > .8) { z[i] = a1[i] - Ag[i]; if (z[i] > .028) hit[i] = 1; }
+  const y = Y.slice(), a = A.slice();
+  for (const b of blobs(hit, z, w, h, 4000)) { if (b.top < .045 || b.rb > .03 * fw || b.rb < 1 || !round(b)) continue; const r = Math.ceil(b.rb * 1.9 + 1), cx = Math.round(b.x), cy = Math.round(b.y); for (let v = -r; v <= r; v++) for (let u = -r; u <= r; u++) { const X = cx + u, W = cy + v; if (u * u + v * v > r * r || X < 0 || W < 0 || X >= w || W >= h) continue; y[W * w + X] = Yg[W * w + X]; a[W * w + X] = Ag[W * w + X]; } }
+  return [y, a];
+}
+
 // Leke yalnız yüzde aranır: gövdede tırnak, göbek, dövme gibi silinmemesi gereken çok şey var. Gövde cildi yalnız dengelenir.
-function skinPass(out, Y, A, P, F, w, h, fw) {
-  const n = w * h, sb = .1 * fw, sm = .032 * fw, sf = Math.max(.8, .0035 * fw), ss = Math.max(3, .014 * fw);
+function skinPass(out, Y0, A0, P, F, w, h, fw) {
+  const n = w * h, [Y, A] = calmed(Y0, A0, P, F, w, h, fw), sb = .1 * fw, sm = .032 * fw, sf = Math.max(.8, .0035 * fw), ss = Math.max(3, .014 * fw);
   const gb = gauss(P, w, h, sb), gm = gauss(P, w, h, sm), gs = gauss(P, w, h, ss), edge = gauss(P, w, h, Math.max(2, .012 * fw));
   const Yb = within(Y, P, gb, w, h, sb), Ym = within(Y, P, gm, w, h, sm), Ab = within(A, P, gb, w, h, sb), Am = within(A, P, gm, w, h, sm);
   // Yüz hatları: göz, kaş, dudak, burun deliği, gözlük, sakal gölgesi. Leke ölçeğinden büyük, cilt zemininden belirgin farklı her şey.
@@ -65,13 +74,14 @@ function skinPass(out, Y, A, P, F, w, h, fw) {
   const near = gauss(feat, w, h, .028 * fw), ok = new Uint8Array(n), soft = new Uint8Array(n);
   for (let i = 0; i < n; i++) { ok[i] = F && F[i] > .6 && edge[i] > .9 && near[i] < .1 ? 1 : 0; soft[i] = Math.round(255 * Math.max(0, Math.min(1, (edge[i] - .55) / .4)) * Math.max(0, 1 - near[i] * 3.2)); }
   out.soft = soft;
-  const g1 = gauss(Y, w, h, sf), a1 = gauss(A, w, h, sf), Ys = within(Y, P, gs, w, h, ss), As = within(A, P, gs, w, h, ss), dy = new Float32Array(n), da = new Float32Array(n);
+  const g1 = gauss(Y0, w, h, sf), a1 = gauss(A0, w, h, sf), Ys = within(Y, P, gs, w, h, ss), As = within(A, P, gs, w, h, ss), dy = new Float32Array(n), da = new Float32Array(n);
   for (let i = 0; i < n; i++) { dy[i] = Ys[i] - g1[i]; da[i] = a1[i] - As[i]; }
   const sy = Math.max(.004, spread(dy, ok, n)), sa = Math.max(.003, spread(da, ok, n)), z = new Float32Array(n), hit = new Uint8Array(n);
   for (let i = 0; i < n; i++) { if (!ok[i]) continue; const v = dy[i] / sy * .5 + da[i] / sa * .7; z[i] = v; if (v > 3 && dy[i] + da[i] * 1.5 > .018) hit[i] = 1; }
   const list = []; out.log?.push(['skin', 'fw', fw | 0, 'sy', +sy.toFixed(4), 'sa', +sa.toFixed(4)]);
+  // Çok belirgin, kırmızı ve yuvarlak iz, yanağın gölgesine rastlasa da lekedir.
   for (const b of blobs(hit, z, w, h, 4000)) {
-    if (b.rb < Math.max(.9, .0022 * fw) || b.rb > .022 * fw || !round(b)) { out.log?.push(['s-shape', b.x | 0, b.y | 0, +b.rb.toFixed(1), b.bw, b.bh, +b.top.toFixed(1)]); continue; } const plain = ring(ok, w, h, b.x, b.y, b.rb * 2.2 + 2); if (plain < 8 || swing(g1, w, h, b.x, b.y, b.rb * 2.5 + 3) > (plain >= 12 ? .09 : .07)) { out.log?.push(['s-ring', b.x | 0, b.y | 0, +b.rb.toFixed(1), +b.top.toFixed(1), ring(ok, w, h, b.x, b.y, b.rb * 2.2 + 2), +swing(g1, w, h, b.x, b.y, b.rb * 2.5 + 3).toFixed(3)]); continue; }
+    const strong = b.top > 14; if (b.rb < Math.max(.9, .0022 * fw) || b.rb > (strong ? .032 : .022) * fw || !round(b)) { out.log?.push(['s-shape', b.x | 0, b.y | 0, +b.rb.toFixed(1), b.bw, b.bh, +b.top.toFixed(1)]); continue; } const plain = ring(ok, w, h, b.x, b.y, b.rb * 2.2 + 2); if (plain < 8 || swing(g1, w, h, b.x, b.y, b.rb * 2.5 + 3) > (strong ? .15 : plain >= 12 ? .09 : .07)) { out.log?.push(['s-ring', b.x | 0, b.y | 0, +b.rb.toFixed(1), +b.top.toFixed(1), ring(ok, w, h, b.x, b.y, b.rb * 2.2 + 2), +swing(g1, w, h, b.x, b.y, b.rb * 2.5 + 3).toFixed(3)]); continue; }
     let dark = 0, red = 0; for (const i of b.px) { if (dy[i] > dark) dark = dy[i]; red += da[i]; } red /= b.px.length;
     // Kırmızı olmayan koyu iz ben ya da çil olabilir: dokunulmaz, yalnız sayılır.
     out.log?.push(['s-cand', b.x | 0, b.y | 0, +b.rb.toFixed(1), +b.top.toFixed(1), +dark.toFixed(3), +red.toFixed(3)]);

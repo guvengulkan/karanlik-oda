@@ -34,7 +34,7 @@ let maskId = null, spotId = null, shown = -1, painting = false, pending = null, 
 const brush = { r: 6, soft: 60, erase: false, on: false }, heal = { r: 2.5, clone: false };
 const E = () => cur.edit, mask = () => cur && E().masks.find(m => m.id === maskId);
 
-let toastT; function toast(msg, act, fn) { const t = $('#toast'); t.replaceChildren(msg); if (act) t.append(el('button', { textContent: act, onclick: () => { t.hidden = true; fn(); } })); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, act ? 7000 : 4500); }
+let toastT; function toast(msg, act, fn) { const t = $('#toast'); t.replaceChildren(msg); if (act) t.append(el('button', { textContent: act, onclick: () => { t.hidden = true; fn(); } })); const ab = $('#aibar'); t.style.top = !ab.hidden && !suiteOn() ? ab.getBoundingClientRect().bottom + 8 + 'px' : ''; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, act ? 7000 : 4500); }
 const busy = (m, stop) => { const b = $('#busy'); b.hidden = !m; b.replaceChildren(m || ''); if (m && stop) b.append(el('button', { textContent: 'İptal', onclick: stop })); mood(); };
 
 /* ---------- çizim ---------- */
