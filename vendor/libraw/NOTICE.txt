@@ -1,0 +1,3 @@
+RAW çözme: LibRaw 0.22.1, https://www.libraw.org (LGPL 2.1 veya CDDL 1.0).
+WebAssembly paketi: libraw-wasm-nothread 1.6.0-nothread.1, https://github.com/garbarok/libraw-wasm-nothread (ISC, bkz. LICENSE).
+Değişiklik: worker.js dosyasının sonundaki sourceMappingURL satırı çıkarıldı (harita dosyası dağıtılmıyor). Özgün dosya npm paketinde.

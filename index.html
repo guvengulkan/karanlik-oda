@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Karanlık Oda</title>
+<meta name="claude:search" content="Karanlık Oda, tarayıcıda çalışan WebGL fotoğraf düzenleyici. Fotoğrafçı JPEG ve RAW karelerini içe aktarır, RAW 16 bit işlenir; ışık, renk, eğri, renk karıştırıcı, maske, rötuş, kırpma ve hazır görünümlerle düzenler, sonra JPEG ya da geniş renk alanlı 16 bit TIFF olarak dışa aktarır. Orta gri zeminli stüdyo arayüzü, film şeridi ve bölge histogramı var. Lightroom ve Photoshop benzeri photo editor, darkroom.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Tarayıcıda çalışan fotoğraf düzenleyici: RAW işleme, maske, rötuş, eğriler ve 16 bit TIFF. Fotoğrafların cihazından çıkmaz.">
+<meta property="og:title" content="Karanlık Oda">
+<meta property="og:description" content="Tarayıcıda çalışan fotoğraf düzenleyici. RAW işler, fotoğrafların cihazından çıkmaz.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%23777'/%3E%3Cpath d='M16 5a11 11 0 000 22z' fill='%23fff'/%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%23fff' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..110,400..700&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header>
+  <h1>Karanlık Oda</h1>
+  <button id="add" class="main">Fotoğraf ekle</button>
+  <input id="file" type="file" multiple hidden accept="image/*,.cr2,.cr3,.nef,.nrw,.arw,.sr2,.dng,.raf,.orf,.rw2,.pef,.srw">
+  <div class="grp"><button id="undo" class="ic" title="Geri al (Ctrl+Z)"></button><button id="redo" class="ic" title="Yinele (Ctrl+Shift+Z)"></button></div>
+  <div class="grp wide"><button id="copy" title="Ctrl+C">Ayarları kopyala</button><button id="paste" title="Ctrl+V">Yapıştır</button><button id="reset">Sıfırla</button></div>
+  <span class="gap"></span>
+  <button id="keys" class="ic" title="Kısayollar (?)">?</button>
+  <button id="export" class="main hot">Dışa aktar</button>
+</header>
+<main>
+  <section id="stage" aria-label="Fotoğraf">
+    <canvas id="gl"></canvas>
+    <canvas id="ov" tabindex="0" aria-label="Düzenlenen fotoğraf"></canvas>
+    <div id="split" role="slider" tabindex="0" aria-label="Önce ve sonra ayırıcısı" aria-valuemin="0" aria-valuemax="100" hidden><span>Önce</span><i></i><span>Sonra</span></div>
+    <p id="busy" role="status" hidden></p>
+    <div id="empty" hidden><h2>Fotoğraflarını buraya bırak</h2><p>JPEG, PNG, WebP ya da RAW. Dosyalar bilgisayarından çıkmaz; her şey bu tarayıcıda işlenir.</p><button class="main hot" id="add2">Fotoğraf seç</button></div>
+  </section>
+  <div id="bar">
+    <button id="cmp" aria-pressed="false" title="Basılı tut: \">Önce / sonra</button>
+    <button id="clip" aria-pressed="false" title="Kısayol: J">Kırpılan tonlar</button>
+    <span class="gap"></span>
+    <button id="zout" class="ic" title="Uzaklaştır">−</button><button id="zfit" title="Sığdır ya da %100 (F)">Sığdır</button><button id="zin" class="ic" title="Yakınlaştır">+</button>
+    <label class="bgs">Zemin <select id="bg"><option value="119">Orta gri</option><option value="28">Siyah</option><option value="245">Beyaz</option></select></label>
+  </div>
+  <section id="film" aria-label="Film şeridi"></section>
+  <aside>
+    <div id="top">
+      <canvas id="hist" aria-label="Histogram. Sürükleyerek ton ayarla."></canvas>
+      <div id="zones" role="group" aria-label="Ton bölgeleri"></div>
+      <p id="info"></p>
+    </div>
+    <div id="panel"></div>
+  </aside>
+  <nav id="rail" aria-label="Araçlar"></nav>
+</main>
+<div id="toast" role="status" hidden></div>
+<dialog id="dlgx"><form method="dialog">
+  <h2>Dışa aktar</h2>
+  <label>Biçim<select id="xfmt"><option value="jpeg">JPEG</option><option value="tiff">TIFF, 16 bit</option><option value="png">PNG</option><option value="webp">WebP</option></select></label>
+  <label>Renk alanı<select id="xcs"></select></label>
+  <label id="xqL">Kalite<input id="xq" type="number" min="1" max="100" value="92"></label>
+  <label>Uzun kenar<select id="xsize"><option value="0">Özgün boyut</option><option value="4096">4096 piksel</option><option value="2048">2048 piksel (web)</option><option value="1080">1080 piksel (sosyal)</option></select></label>
+  <label>Dosya adı eki<input id="xsuf" type="text" value="_duzenlendi" maxlength="40"></label>
+  <label class="ck"><input id="xexif" type="checkbox" checked>Çekim bilgisini koru (JPEG'de konum dahil)</label>
+  <p id="xnote"></p>
+  <div class="row"><button value="no">Vazgeç</button><button id="xgo" class="main hot" type="button">Dışa aktar</button></div>
+</form></dialog>
+<dialog id="dlgk"><form method="dialog"><h2>Kısayollar</h2><dl id="klist"></dl><div class="row"><button class="main hot">Kapat</button></div></form></dialog>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
