@@ -1,3 +1,4 @@
+import { normals, pack, crisp } from './relight.js';
 // Yapay zekâ istemcisi: işçiye küçük bir kopya gönderir, dönen kaba maskeyi fotoğrafın kenarlarına oturtur.
 let W = null, n = 0, pics = 0; const wait = new Map();
 function call(job, o, onStep) {
@@ -31,6 +32,8 @@ export function createAI(pic, raw, onStep) {
       let sure = 0; for (let i = 0; i < n; i++) { if (face[i] > .8 || p.all[2][i] > .85) sure++; for (const k of idx) m[i] += p.all[k][i]; if (bg[i] > .6) m[i] = 0; }
       if (sure < n * .0008) return null; const r = await fine(m, p.w, p.h, { eps: 2e-4 }); return r.cover < .0006 ? null : r;
     },
+    // Yeniden ışıklandırma için yüzey: yön (iki bileşen) ve derinlik, fotoğrafın kenarlarına oturtulmuş hâlde.
+    async geo() { const d = await get('depth'), N = normals(d.data, d.w, d.h), o = { hard: 0, long: 1100, eps: 2e-3 }; return pack(await fine(N.nx, d.w, d.h, o), await fine(N.ny, d.w, d.h, o), crisp(await fine(d.data, d.w, d.h, { ...o, eps: 6e-4 }))); },
     async touch(pts) { const b = await bmp(), r = await call('touch', { bmp: b, pts, pic: id }, onStep); return fine(r.data, r.w, r.h); },
     lum: lumAt, parts: () => get('person'),
   };

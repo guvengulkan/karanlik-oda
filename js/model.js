@@ -25,6 +25,7 @@ export const fresh = () => ({ ...look(), ...geom(), spots: [], masks: [] });
 export const freshRaw = () => ({ ...fresh(), sharp: 30, nrc: 15 });
 // Düğümler: her biri kapatılabilir; kapalı düğümün ayarı durur ama uygulanmaz.
 export const STAGES = {
+  relight: ['rl'],
   light: ['exp', 'con', 'hi', 'sh', 'wh', 'bl', 'temp', 'tint'], prim: ['prim'], curve: ['curve'], color: ['vib', 'sat', 'bw', 'mix', 'hc'], log: ['grade'],
   lut: ['lut'], look: ['lk'], fx: ['tex', 'cla', 'deh', 'vig', 'vmid', 'vfea', 'grain', 'gsize'], detail: ['sharp', 'srad', 'smask', 'nrl', 'nrc'],
 };

@@ -10,6 +10,7 @@ import { createSuite } from './suite.js';
 import { createAI, sizeOf as aiSize, KIND, join, tone, cancelAI } from './ai.js';
 import { dist, solve } from './match.js';
 import { analyse, level } from './retouch.js';
+import { newLight, focus, balance, SETUPS, MAXL } from './relight.js';
 import { parseCube, writeCube } from './cube.js';
 
 const $ = s => document.querySelector(s), stage = $('#stage'), ov = $('#ov'), panel = $('#panel');
@@ -153,7 +154,7 @@ function commit(label) {
 function after() { const p = cur; marks(); if (suiteOn()) { suite.nodes(); if (store.get('left') === 'hist') suite.library(); } else if (tool === 'hist') build(); clearTimeout(p.saveT); p.saveT = setTimeout(() => { thumb(p); persist(p); }, 500); look2(); }
 function go(i) { hush(); if (!cur || i < 0 || i >= cur.hist.length) return; closeBar(); cur.hi = i; cur.edit = JSON.parse(cur.hist[i].s); if (!mask()) maskId = null; spotId = null; touch(); tool === 'edit' && !suiteOn() ? refresh() : build(); after(); }
 let warned = false;
-const persist = p => db.put({ id: p.id, name: p.name, blob: p.blob, edit: p.edit, rating: p.rating, exif: p.exif, order: p.order, sample: p.sample, raw: p.raw, tif: p.tif, prot: p.prot, ex: p.ex, lin: p.lin, base: p.base, gain: p.gain, mute: p.mute, mats: Object.fromEntries(p.edit.masks.filter(m => p.mats[m.mat]).map(m => [m.mat, p.mats[m.mat]])) }).catch(() => { if (!warned) { warned = true; toast('Bu tarayıcı fotoğrafları saklayamıyor. Sekmeyi kapatmadan dışa aktar.'); } });
+const persist = p => db.put({ id: p.id, name: p.name, blob: p.blob, edit: p.edit, rating: p.rating, exif: p.exif, order: p.order, sample: p.sample, raw: p.raw, tif: p.tif, prot: p.prot, ex: p.ex, lin: p.lin, base: p.base, gain: p.gain, mute: p.mute, mats: Object.fromEntries([...p.edit.masks.map(m => m.mat), 'geo'].filter(k => k && p.mats[k]).map(k => [k, p.mats[k]])) }).catch(() => { if (!warned) { warned = true; toast('Bu tarayıcı fotoğrafları saklayamıyor. Sekmeyi kapatmadan dışa aktar.'); } });
 function marks() { const has = !!cur; $('#undo').disabled = !has || cur.hi < 1; $('#redo').disabled = !has || cur.hi >= cur.hist.length - 1; $('#paste').disabled = !clip || !has; for (const i of ['copy', 'reset', 'export', 'cmp', 'clip', 'zin', 'zout', 'zfit', 'aiscene', 'airet']) $('#' + i).disabled = !has; }
 
 /* ---------- fotoğraflar ---------- */
@@ -256,9 +257,9 @@ const P = (b, label, k, min = -100, max = 100, o) => slider(b, label, min, max, 
 
 function build() {
   refreshers = []; nid = 0; const top = panel.scrollTop; panel.replaceChildren(); curveEl = null;
-  [...$('#rail').children].forEach((b, i) => b.setAttribute('aria-pressed', TOOLS[i][0] === tool));
-  flag('empty', !cur); if (dialOn()) deck(); layout(); refreshers.push(() => dial.show());
-  if (suiteOn()) suite.build(); else if (cur && src && !dialOn()) ({ ai: pAI, edit: pEdit, crop: pCrop, heal: pHeal, mask: pMask, looks: pLooks, hist: pHist })[tool]();
+  [...$('#rail').children].forEach((b, i) => b.setAttribute('aria-pressed', TOOLS[i][0] === (tool === 'light' ? 'ai' : tool)));
+  press('#ailight', tool === 'light'); flag('empty', !cur); if (dialOn()) deck(); layout(); refreshers.push(() => dial.show());
+  if (suiteOn()) suite.build(); else if (cur && src && !dialOn()) ({ ai: pAI, edit: pEdit, crop: pCrop, heal: pHeal, mask: pMask, light: pLight, looks: pLooks, hist: pHist })[tool]();
   panel.scrollTop = top; panel.scrollLeft = 0; if (lastHist) drawHist(); drawOverlay();
 }
 function setTool(t) { if (t === 'ai' && !docked) return; if (suiteOn() && (t === 'looks' || t === 'hist')) return suite.left(t); if (t === tool) return; hush(); tool = t; suite.fromTool(t); lookBase = null; pending = picking = null; brush.on = false; shown = -1; wbPick = false; view.fit ||= t === 'crop'; flag('more', false); flag('strip', false); panel.scrollTop = 0; build(); touch(); look2(); return true; }
@@ -282,10 +283,10 @@ const hintOn = t => { $('#dial .hint').textContent = t || ''; $('#dial').classLi
 const pickGray = () => { wbPick = !wbPick; build(); if (wbPick) toast('Fotoğrafta gri ya da beyaz olması gereken bir yere tıkla.'); };
 function deck() {
   hintOn(''); if (!ed()) { chips(); hintOn(cur ? 'Açılıyor' : 'Başlamak için fotoğraf ekle'); return; }
-  ({ ai: dAI, edit: dEdit, crop: dCrop, heal: dHeal, mask: dMask, looks: dLooks, hist: dHist })[tool]();
+  ({ ai: dAI, edit: dEdit, crop: dCrop, heal: dHeal, mask: dMask, light: dLight, looks: dLooks, hist: dHist })[tool]();
 }
 // Telefonda yapay zekâ sekmesi: iki ana iş; rötuşun gücü kadranla ayarlanır.
-const aiChips = () => [chip('Sahneyi derecelendir', aiScene, undefined, { hot: 1, id: 'aiscene2' }), chip('Otomatik rötuş', aiRetouch, undefined, { id: 'airet2' })];
+const aiChips = () => [chip('Sahneyi derecelendir', aiScene, undefined, { hot: 1, id: 'aiscene2' }), chip('Otomatik rötuş', aiRetouch, undefined, { id: 'airet2' }), chip('Işıklandır', aiLight, undefined, { id: 'ailight2', title: 'Fotoğrafa sanal ışık yerleştir' })];
 function dAI() {
   if (aiRef?.kind === 'ret' && aiRef.p === cur && cur.rt) dial.use({ id: 'ai', items: [{ k: 's', name: 'Rötuş gücü', min: 0, max: 100, unit: 5, def: 60, get: () => aiRef?.s ?? 60, set: v => strength(v), end: () => strength(aiRef.s, true) }] });
   else hintOn('Tek dokunuşla ışığı dengele ya da lekeleri iyileştir. Fotoğraf bu cihazda kalır.');
@@ -492,7 +493,12 @@ function aiFor(p) {
     const r = analyse(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height, parts); r.spots = r.spots.map(s => { const [x, y] = m.fwd(s.x, s.y), [sx, sy] = m.fwd(s.sx, s.sy); return { ...s, x, y, sx, sy }; });
     if (r.soft) { const t = back({ w: c.width, h: c.height, data: r.soft }); r.soft = { w: t.w, h: t.h, data: t.data }; } return r;
   };
-  return mem[k] = { retouch, matte: async t => back(await ai.matte(t)), touch: async pts => back(await ai.touch(pts.map(([u, v, no]) => [...m.inv(u, v), no]))), lum: (w, h) => { const l = rot % 2 ? ai.lum(h, w) : ai.lum(w, h); return rot ? back({ w: rot % 2 ? h : w, h: rot % 2 ? w : h, data: l.map(v => v * 255) }).data.map(v => v / 255) : l; } };
+  // Yüzey haritası özgün karenin yönünde saklanır: 90° dönüşte eğim vektörü de döner.
+  const geo = async () => {
+    const r = await ai.geo(); if (!rot) return r; const w = rot % 2 ? r.h : r.w, h = rot % 2 ? r.w : r.h, o = new Uint8Array(w * h * 4), T = [null, (x, y) => [y, 255 - x], (x, y) => [255 - x, 255 - y], (x, y) => [255 - y, x]][rot];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [a, b] = m.inv((x + .5) / w, (y + .5) / h), q = (clamp(Math.floor(b * r.h), 0, r.h - 1) * r.w + clamp(Math.floor(a * r.w), 0, r.w - 1)) * 4, k = (y * w + x) * 4; [o[k], o[k + 1]] = T(r.data[q], r.data[q + 1]); o[k + 2] = r.data[q + 2]; o[k + 3] = 255; } return { w, h, data: o };
+  };
+  return mem[k] = { retouch, geo, matte: async t => back(await ai.matte(t)), touch: async pts => back(await ai.touch(pts.map(([u, v, no]) => [...m.inv(u, v), no]))), lum: (w, h) => { const l = rot % 2 ? ai.lum(h, w) : ai.lum(w, h); return rot ? back({ w: rot % 2 ? h : w, h: rot % 2 ? w : h, data: l.map(v => v * 255) }).data.map(v => v / 255) : l; } };
 }
 let aiBusy = false, flashT = 0;
 let aiStep = ''; const aiSay = t => { aiStep = t; busy(t, cancelAI); };
@@ -538,6 +544,40 @@ function sayRetouch() {
   let m = t.length ? t.join('; ') + '.' : 'Bu güçte düzeltilecek bir şey yok.'; m = m[0].toLocaleUpperCase('tr') + m.slice(1); if (r.skin && !n.skin && t.length) m += ' Ciltte belirgin leke ölçülmedi.'; if (r.kept) m += ` ${r.kept} koyu iz ben olabilir diye bırakıldı.`; return m;
 }
 function strength(v, end) { if (!aiRef || aiRef.p !== cur || !cur.rt) return; aiRef.s = v; putRetouch(v); spotId = null; if (!mask()) maskId = null; const b = $('#aibar'); b.querySelector('p').textContent = sayRetouch(); const r = b.querySelector('input'); if (r) { r.value = v; r.style.setProperty('--b', v + '%'); r.nextSibling.textContent = v; } live(); if (end) { aiRef.keep = true; commit('Otomatik rötuş gücü ' + v); aiRef.keep = false; } }
+/* Yeniden ışıklandırma: derinlik modeli yüzeyi verir, ışıklar fotoğrafın üstünde sürüklenir. */
+let lightId = null; const light = () => { const L = cur && E().rl?.lights; return L && (L.find(l => l.id === lightId) || L[0]); };
+// Ekrandaki yöne göre konan ışığı kaynak koordinatına çevirir (dönüş ve ayna dahil).
+function setup(k) {
+  const [name, amb, want, list] = SETUPS[k], g = cur.mats.geo, f = focus(g), R = clamp(f.r, .13, .24), m = mapper(E(), src.w, src.h), L = Math.max(m.w, m.h), [a, b] = m.inv(f.x, f.y), sx = clamp(a, .2, .8), sy = clamp(b, .25, .75);
+  E().rl = { amb, kit: k, lights: list.map(({ dx, dy, dz, ...o }) => { const [x, y] = m.fwd(clamp(sx + dx * R * L / m.w, -.1, 1.1), clamp(sy + dy * R * L / m.h, -.1, 1.1)); return newLight({ ...o, x: +x.toFixed(4), y: +y.toFixed(4), z: Math.round(clamp((f.d * .55 + .1) / 1.1 * 100 + dz, 0, 100)) }); }) };
+  // Güç, ışığın konuda ölçülen etkisine göre ayarlanır.
+  const lum = eng.litLum(tiny, E().rl); if (lum) { const q = balance(lum, g, f, amb, want); for (const l of E().rl.lights) l.pow = Math.round(clamp(l.pow * q, 6, 100)); }
+  lightId = E().rl.lights[0].id; if (E().off?.relight) E().off.relight = false; touch(); commit('Işık: ' + name); build();
+}
+async function aiLight() {
+  if (!ed()) return; if (tool === 'light' && E().rl) return setTool(docked ? 'ai' : 'edit'); if (!eng.float) return toast('Bu ekran kartı ışıklandırma için gereken 16 bit dokuları desteklemiyor.');
+  if (!cur.mats.geo) { const p = cur, r = await aiRun(ai => ai.geo(), 'Yüzeyler ve derinlik hesaplanıyor…'); if (!r || cur !== p) return; p.mats.geo = r; }
+  if (tool !== 'light') setTool('light'); if (!E().rl) setup('side'); else build();
+}
+function addLight() { const e = E(); if (e.rl.lights.length >= MAXL) return toast(`En çok ${MAXL} ışık eklenebilir.`); const [x, y] = toSrc(A.x + A.w / 2, A.y + A.h * .3), n = newLight({ x: clamp(x, 0, 1), y: clamp(y, 0, 1), pow: 40 }); e.rl.lights.push(n); lightId = n.id; touch(); commit('Işık eklendi'); build(); }
+function delLight() { const e = E(), l = light(); if (!l) return; e.rl.lights = e.rl.lights.filter(x => x !== l); lightId = null; touch(); commit('Işık silindi'); build(); }
+function dropLights() { E().rl = undefined; delete E().rl; lightId = null; touch(); commit('Işıklandırma kaldırıldı'); setTool(docked ? 'ai' : 'edit'); }
+const LP = [['pow', 'Güç', { min: 0, def: 50 }], ['z', 'Yakınlık', { min: 0, def: 80, tip: 'Düşük: ışık konunun arkasına geçer. Yüksek: kameraya yaklaşır.' }], ['reach', 'Yayılma', { min: 0, def: 50 }], ['soft', 'Yumuşaklık', { min: 0, def: 40 }], ['shade', 'Gölge', { min: 0, def: 50 }], ['temp', 'Sıcaklık', { track: T_TEMP }], ['hue', 'Renk', { min: 0, max: 360, def: 30, track: 'linear-gradient(90deg,#e05a5a,#d8c84a,#5ac85a,#4ac8c8,#5a6ae0,#d05ad0,#e05a5a)' }], ['hs', 'Renk gücü', { min: 0 }]];
+const lset = (k, v) => { const l = light(); if (l) l[k] = v; };
+const lightHex = l => { const t = l.temp / 100, a = l.hue * Math.PI / 180, c = [0, 120, 240].map((q, i) => 2 ** ([.9, 0, -1.1][i] * t + Math.cos(a - q * Math.PI / 180) * l.hs / 100 * 1.6)), m = Math.max(...c); return `rgb(${c.map(v => Math.round(255 * (v / m) ** .6))})`; };
+const lightRow = () => E().rl.lights.map((l, i) => [`Işık ${i + 1}`, () => { lightId = l.id; build(); }, l === light()]);
+function pLight() {
+  const r = E().rl; if (!r) { panel.append(el('p', { className: 'hint', textContent: 'Fotoğrafa sanal ışık yerleştirir: derinliği model bulur, ışığın düşüşü ve gölgesi ona göre hesaplanır.' })); btns(panel, ['Işık yerleştir', aiLight]); return; }
+  panel.append(el('h3', { textContent: 'Hazır kurulum' })); btns(panel, ...Object.entries(SETUPS).map(([k, [t]]) => [t, () => setup(k), r.kit === k]));
+  panel.append(el('h3', { textContent: 'Işıklar' }), el('p', { className: 'hint', textContent: 'Işığı fotoğrafın üstünde sürükleyerek taşı.' })); btns(panel, ...lightRow(), ...(r.lights.length < MAXL ? [['Işık ekle', addLight]] : []));
+  if (light()) { for (const [k, t, o] of LP) { const w = slider(panel, t, o.min ?? -100, o.max ?? 100, () => light()?.[k], v => lset(k, v), o); if (o.tip) w.title = o.tip; } check(panel, 'Bu ışık açık', () => !light()?.off, v => { light().off = !v; touch(); commit(v ? 'Işık açıldı' : 'Işık kapatıldı'); }); btns(panel, ['Bu ışığı sil', delLight]); }
+  panel.append(el('h3', { textContent: 'Fotoğrafın kendi ışığı' })); slider(panel, 'Ortam ışığı', -4, 1, () => E().rl?.amb, v => { if (E().rl) E().rl.amb = v; }, { step: .05 }); btns(panel, ['Işıklandırmayı kaldır', dropLights]);
+}
+function dLight() {
+  const r = E().rl; if (!r) { hintOn('Sanal ışık yerleştir; ışık ve gölge derinliğe göre düşer'); return chips(chip('Işık yerleştir', aiLight, undefined, { hot: 1 })); }
+  dial.use({ id: 'light', items: [...(light() ? LP.map(([k, name, o]) => ({ k, name, min: o.min ?? -100, max: o.max ?? 100, unit: k === 'hue' ? 2 : 1, def: o.def ?? 0, get: () => light()?.[k] ?? 0, set: v => { lset(k, v); live(); }, end: n => commit('Işık: ' + n) })) : []), { k: 'amb', name: 'Ortam', min: -4, max: 1, unit: .05, get: () => E().rl?.amb ?? 0, set: v => { if (E().rl) { E().rl.amb = v; live(); } }, end: () => commit('Ortam ışığı') }] });
+  chips(chip('Tamam', () => setTool(docked ? 'ai' : 'edit'), undefined, { act: 1 }), ...lightRow().map(([t, f, on]) => chip(t, f, on)), r.lights.length < MAXL && chip('+ Işık', addLight), light() && chip('Işığı sil', delLight, undefined, { act: 1 }), ...Object.entries(SETUPS).map(([k, [t]]) => chip(t, () => setup(k), r.kit === k)), chip('Kaldır', dropLights, undefined, { act: 1, title: 'Işıklandırmayı kaldır' }));
+}
 /* Yapay zekâ sonucu: ne yapıldığını söyler; öncesi, gücü ve geri alma tek yerde. */
 let aiRef = null;
 function aiDone(kind, prev, text, note, s) {
@@ -602,6 +642,11 @@ function drawOverlay() {
       g.fillStyle = '#ff5c9e'; g.fillRect(tx, ty, tw, 26); g.fillStyle = '#1b1b1b'; g.fillText(t, tx + 9, ty + 18);
     }
   }
+  if (tool === 'light' && !hold) for (const [i, l] of (E().rl?.lights || []).entries()) {
+    const [x, y] = toScr(l.x, l.y), on = l === light(), q = on ? 15 : 11; if (on) { const [, , far] = ring(l.x, l.y, .06 + l.reach / 100 * .3); line(() => g.arc(x, y, far, 0, 7), [3, 6]); }
+    g.globalAlpha = l.off ? .45 : 1; g.strokeStyle = '#000b'; g.lineWidth = 5; const rays = () => { g.beginPath(); for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; g.moveTo(x + Math.cos(a) * (q + 4), y + Math.sin(a) * (q + 4)); g.lineTo(x + Math.cos(a) * (q + 9), y + Math.sin(a) * (q + 9)); } g.stroke(); }; rays(); g.strokeStyle = on ? '#8dffcf' : '#fff'; g.lineWidth = 2; rays();
+    g.beginPath(); g.arc(x, y, q, 0, 7); g.fillStyle = lightHex(l); g.fill(); g.lineWidth = 4; g.strokeStyle = '#000b'; g.stroke(); g.lineWidth = 2; g.strokeStyle = on ? '#8dffcf' : '#fff'; g.stroke(); g.fillStyle = '#1b1b1b'; g.font = '700 13px Saira,Arial'; g.textAlign = 'center'; g.fillText(i + 1, x, y + 4.5); g.textAlign = 'left'; g.globalAlpha = 1;
+  }
   if (tool === 'crop') {
     const c = E().crop, x = r.x + c.x * r.w, y = r.y + c.y * r.h, w = c.w * r.w, h = c.h * r.h;
     g.fillStyle = '#000a'; g.beginPath(); g.rect(r.x, r.y, r.w, r.h); g.rect(x, y, w, h); g.fill('evenodd');
@@ -649,6 +694,11 @@ function start(p, e) {
           if (hx > 0) x1 = x0 + w; else if (hx < 0) x0 = x1 - w; else { x0 = cx - w / 2; x1 = cx + w / 2; } if (hy > 0) y1 = y0 + h; else if (hy < 0) y0 = y1 - h; else { y0 = cy - h / 2; y1 = cy + h / 2; } }
         Object.assign(n, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
       } drawOverlay(); }, end() { commit('Kırp'); } };
+  }
+  if (tool === 'light') {
+    const L = E().rl?.lights || [], l = [light(), ...L].find(q => q && near(p, toScr(q.x, q.y), tol + 10)); if (!l) return panAct();
+    if (l !== light()) { lightId = l.id; build(); } const o = { x: l.x, y: l.y }; let moved = false;
+    return { move(q) { if (!moved && near(p, q, 3)) return; moved = true; const [x, y] = toSrc(...q); l.x = +clamp(o.x + x - u, -.4, 1.4).toFixed(4); l.y = +clamp(o.y + y - v, -.4, 1.4).toFixed(4); drag(); touch(); }, end() { if (moved) { commit('Işık taşındı'); drawOverlay(); } } };
   }
   if (tool === 'heal') {
     const sp = E().spots, long = Math.max(src.w, src.h), hit = (s, a, b) => Math.hypot((u - s[a]) * src.w, (v - s[b]) * src.h) < s.r * long, s0 = sp.find(s => s.id === spotId); let s, a = 'x', b = 'y', isNew = false;
@@ -732,25 +782,26 @@ const step = d => { const p = photos[photos.indexOf(cur) + d]; if (p) { sel = ne
 const askExport = () => { if (cur) { xnote(); $('#dlgx').showModal(); } };
 const pickFiles = () => $('#file').click();
 $('#undo').innerHTML = icon(I.undo); $('#redo').innerHTML = icon(I.redo); for (const [i, k] of [['dots', 'more'], ['bare', 'eye'], ['half', 'half']]) $('#' + i).innerHTML = icon(I[k]); $('#full').insertAdjacentHTML('afterbegin', icon(I.list));
-for (const [id, f] of Object.entries({ add: pickFiles, add2: pickFiles, undo: () => go(cur.hi - 1), redo: () => go(cur.hi + 1), copy, paste, export: askExport, xgo: exportAll, cmp: toggleSplit, clip: toggleClip, zfit: fit, zin: () => zoomAt(rect().z * 1.4, W / 2, H / 2), zout: () => zoomAt(rect().z / 1.4, W / 2, H / 2), keys: () => $('#dlgk').showModal(), full: toggleFull, viz: () => setWs('dial'), wsimple: () => setWs('simple'), wdesk: () => setWs('desk'), aiscene: aiScene, airet: aiRetouch, desk: toggleDesk, shots: () => { flag('more', false); document.body.classList.toggle('strip'); }, dots: () => { flag('strip', false); $('#dots').setAttribute('aria-expanded', document.body.classList.toggle('more')); drawHist(); }, bare: () => { const v = !document.body.classList.contains('bare'); flag('more', false); flag('strip', false); flag('bare', v); press('#bare', v); view.fit = true; layout(); touch(); }, half: toggleSplit, reset: () => { cur.edit = zero(cur); maskId = spotId = null; touch(); commit('Tümü sıfırlandı'); build(); } })) $('#' + id).onclick = f;
+for (const [id, f] of Object.entries({ add: pickFiles, add2: pickFiles, undo: () => go(cur.hi - 1), redo: () => go(cur.hi + 1), copy, paste, export: askExport, xgo: exportAll, cmp: toggleSplit, clip: toggleClip, zfit: fit, zin: () => zoomAt(rect().z * 1.4, W / 2, H / 2), zout: () => zoomAt(rect().z / 1.4, W / 2, H / 2), keys: () => $('#dlgk').showModal(), full: toggleFull, viz: () => setWs('dial'), wsimple: () => setWs('simple'), wdesk: () => setWs('desk'), aiscene: aiScene, airet: aiRetouch, ailight: aiLight, desk: toggleDesk, shots: () => { flag('more', false); document.body.classList.toggle('strip'); }, dots: () => { flag('strip', false); $('#dots').setAttribute('aria-expanded', document.body.classList.toggle('more')); drawHist(); }, bare: () => { const v = !document.body.classList.contains('bare'); flag('more', false); flag('strip', false); flag('bare', v); press('#bare', v); view.fit = true; layout(); touch(); }, half: toggleSplit, reset: () => { cur.edit = zero(cur); maskId = spotId = null; touch(); commit('Tümü sıfırlandı'); build(); } })) $('#' + id).onclick = f;
 $('#file').onchange = e => { add(e.target.files); e.target.value = ''; }; for (const [k, s] of Object.entries(SPACES)) if (s.icc) $('#xcs').append(el('option', { value: k, textContent: s.name + { srgb: ' (web, telefon)', p3: ' (Apple ekranlar)', adobe: ' (baskı)', prophoto: ' (arşiv)' }[k] }));
 for (const i of ['xfmt', 'xcs', 'xq', 'xsize', 'xsuf']) $('#' + i).value = store.get(i, $('#' + i).value);
 $('#xfmt').onchange = $('#xsize').onchange = $('#xcs').onchange = xnote;
 $('#bg').onchange = e => { store.set(suiteOn() ? 'bg2' : 'bg', e.target.value); schedule(); };
 addEventListener('pointerdown', e => { if (document.body.classList.contains('more') && !e.target.closest('#more,#dots')) { flag('more', false); $('#dots').setAttribute('aria-expanded', false); } }, true);
 for (const [k, t, s] of TOOLS) { const b = attr(el('button', { title: s ? `${t} (${s})` : t, className: k === 'ai' ? 'ph ai' : '', onclick: () => setTool(k) }), { 'aria-pressed': k === tool }); b.innerHTML = icon(I[k]) + `<span>${t}</span>`; $('#rail').append(b); }
-for (const [k, d] of [['E, R, Q, M, P, H', 'Araçlar arasında geç'], ['\\ (basılı tut)', 'Önceki hâli göster'], ['A', 'Vizör ile önceki çalışma alanı arasında geç'], [', .', 'Kadranda önceki, sonraki ayar'], ['G', 'Düz zemin'], ['F', 'Sığdır ya da %100'], ['Tekerlek, boşluk', 'Yakınlaştır, kaydır'], ['J', 'Kırpılan tonları göster'], ['1–5, 0', 'Yıldız ver, kaldır'], ['← →', 'Önceki, sonraki fotoğraf'], ['[ ]', 'Fırça boyutu'], ['Alt', 'Fırçayı geçici silgi yap'], ['Shift + sürükle', 'Çark ve sayılarda ince ayar'], ['Delete', 'Seçili rötuşu, maskeyi ya da fotoğrafı sil'], ['Ctrl+Z, Ctrl+Shift+Z', 'Geri al, yinele'], ['Ctrl+C, Ctrl+V', 'Ayarları kopyala, yapıştır'], ['Ctrl+E', 'Dışa aktar'], ['Ctrl ya da Shift + tık', 'Film şeridinde çoklu seçim']]) $('#klist').append(el('dt', { textContent: k }), el('dd', { textContent: d }));
+for (const [k, d] of [['E, R, Q, M, P, H', 'Araçlar arasında geç'], ['L', 'Işıklandır'], ['\\ (basılı tut)', 'Önceki hâli göster'], ['A', 'Vizör ile önceki çalışma alanı arasında geç'], [', .', 'Kadranda önceki, sonraki ayar'], ['G', 'Düz zemin'], ['F', 'Sığdır ya da %100'], ['Tekerlek, boşluk', 'Yakınlaştır, kaydır'], ['J', 'Kırpılan tonları göster'], ['1–5, 0', 'Yıldız ver, kaldır'], ['← →', 'Önceki, sonraki fotoğraf'], ['[ ]', 'Fırça boyutu'], ['Alt', 'Fırçayı geçici silgi yap'], ['Shift + sürükle', 'Çark ve sayılarda ince ayar'], ['Delete', 'Seçili rötuşu, maskeyi ya da fotoğrafı sil'], ['Ctrl+Z, Ctrl+Shift+Z', 'Geri al, yinele'], ['Ctrl+C, Ctrl+V', 'Ayarları kopyala, yapıştır'], ['Ctrl+E', 'Dışa aktar'], ['Ctrl ya da Shift + tık', 'Film şeridinde çoklu seçim']]) $('#klist').append(el('dt', { textContent: k }), el('dd', { textContent: d }));
 addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]') || (e.target.matches('input:not([type=range]):not([type=checkbox]),select'))) return; const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
   const run = f => { e.preventDefault(); f(); };
   if (k === '?') return run(() => $('#dlgk').showModal()); if (!cur || !src) return;
   if (c) { if (k === 'z') run(() => go(cur.hi + (e.shiftKey ? 1 : -1))); else if (k === 'y') run(() => go(cur.hi + 1)); else if (k === 'c' && !String(getSelection())) run(copy); else if (k === 'v') { if (clip) run(paste); } else if (k === 'e') run(askExport); return; }
   if (e.altKey) return; const t = TOOLS.find(x => x[2].toLowerCase() === k); if (t) return run(() => setTool(t[0]));
+  if (k === 'l') return run(aiLight);
   if (k === ' ' && !e.target.matches('button,summary,input')) return run(() => { space = true; ov.style.cursor = 'grab'; }); if (k === '\\' && !hold) return run(() => { hold = true; touch(); });
   if (k === 'f') run(fit); else if (k === 'a') run(toggleFull); else if (k === 'g') run(toggleDesk); else if ((k === ',' || k === '.') && dialOn()) run(() => dial.next(k === ',' ? -1 : 1)); else if (k === 'j') run(toggleClip); else if (/^[0-5]$/.test(k)) run(() => { if (+k !== cur.rating) { cur.rating = +k; persist(cur); film(); } });
   else if ((k === 'arrowleft' || k === 'arrowright') && !e.target.matches('input')) run(() => step(k === 'arrowleft' ? -1 : 1));
   else if (k === '[' || k === ']') run(() => { const o = tool === 'heal' ? heal : brush; o.r = clamp(+(o.r * (k === '[' ? .85 : 1.18)).toFixed(1), .3, tool === 'heal' ? 12 : 30); refresh(); drawOverlay(); });
-  else if (k === 'delete' || k === 'backspace') run(() => { if (tool === 'heal') delSpot(); else if (tool === 'mask') { if (maskId) delMask(maskId); } else if (k === 'delete') remove(sel.size > 1 ? sel : new Set([cur.id])); });
+  else if (k === 'delete' || k === 'backspace') run(() => { if (tool === 'heal') delSpot(); else if (tool === 'mask') { if (maskId) delMask(maskId); } else if (tool === 'light') delLight(); else if (k === 'delete') remove(sel.size > 1 ? sel : new Set([cur.id])); });
   else if (k === 'enter' && tool === 'crop' && !e.target.matches('button')) run(() => setTool('edit')); else if (k === 'escape') run(() => { pending = picking = null; wbPick = false; brush.on = false; build(); });
 });
 addEventListener('keyup', e => { if (e.key === ' ') space = false; if (e.key === '\\') { hold = false; touch(); } }); addEventListener('blur', () => { space = hold = false; });
@@ -764,7 +815,7 @@ const suite = createSuite({ $, el, attr, store, E, drag, touch, commit, icon, bu
   frame: async s => {
     const p = photos.find(x => x.id === s.pid); if (!p) return null; let l; if (p === cur) l = src; else if (p.blob && !p.lin) { const b = await decode(p.blob, 2400); l = Object.assign(eng.source(b, b.width, b.height), { mats: p.mats }); b.close?.(); } else l = little(p);
     const u = small(p, { ...fresh(), ...clone(s.full) }, 2400, l); if (l !== src) eng.freeSource(l); touch(); return u; },
-  scene: aiScene, heal, spot: () => spotId, setSpot: id => { spotId = id; const s = E().spots.find(x => x.id === id); if (s) heal.r = +(s.r * 100).toFixed(1); build(); drawOverlay(); }, delSpot, clearSpots, turn, flip, cropReset, ratios: () => RAT, ratio: () => ratio, setRatio: v => { ratio = v; applyRatio(); touch(); commit('Oran'); build(); }, COL, lab: d => labOf([...d].map(lin), working('srgb').labM),
+  light, lights: () => E().rl, LP, SETUPS, setup, aiLight, addLight, delLight, dropLights, lset, lightRow, maxL: MAXL, scene: aiScene, heal, spot: () => spotId, setSpot: id => { spotId = id; const s = E().spots.find(x => x.id === id); if (s) heal.r = +(s.r * 100).toFixed(1); build(); drawOverlay(); }, delSpot, clearSpots, turn, flip, cropReset, ratios: () => RAT, ratio: () => ratio, setRatio: v => { ratio = v; applyRatio(); touch(); commit('Oran'); build(); }, COL, lab: d => labOf([...d].map(lin), working('srgb').labM),
   matched: () => matched?.p === cur ? matched : null, matchMix: v => { matched.v = v; E().prim = Object.fromEntries(Object.entries(matched.m).map(([k, a]) => [k, a.map(x => +(x * v / 100).toFixed(4))])); }, photos: () => photos, cur: () => cur, src: () => src, tiny: () => tiny, active: suiteOn, dragging: () => busyDrag || !!act, small: (e, n) => small(cur, e, n, tiny), px: () => [lastPx, lastHist], luts: () => luts, ref: () => ref, setRef,
   match: p => { const s = little(p); matchTo(small2({ ...p.edit, masks: [] }, 260, s)); eng.freeSource(s); }, matchFile: () => pickOne('image/*', async f => { try { const b = await decode(f, 1024), c = shrink(b, 260); matchTo(c.getContext('2d').getImageData(0, 0, c.width, c.height).data); } catch { toast('Bu dosya referans olarak açılamadı.'); } }),
   lutFile: () => pickOne('.cube', lutFile), lutSave: async () => { const n = cur.name.replace(/\.[^.]+$/, ''); try { await save(n + '.cube', new Blob([writeCube(eng.toCube(E()), n)], { type: 'text/plain' })); toast('LUT indirildi: 33 × 33 × 33 nokta.'); } catch (e) { if (e.code !== 'declined') toast('LUT oluşturulamadı.'); } }, lutDel: id => { const l = luts.find(x => x.id === id); luts = luts.filter(x => x !== l); db.del(id).catch(() => {}); if (E().lut?.id === id) { E().lut = { id: '', mix: 100 }; touch(); commit('LUT kaldırıldı'); } build(); toast('LUT silindi.', 'Geri al', () => { addLut(l); db.put(l); build(); }); } });

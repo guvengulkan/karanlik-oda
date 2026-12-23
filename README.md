@@ -14,6 +14,7 @@ Site: https://guvengulkan.github.io/karanlik-oda/
 - `.cube` LUT içe ve dışa aktarma, kare galerisi, referans kareye renk eşleme
 - Tarayıcıda çalışan yapay zekâ: nesneye tıklayarak seçme, konu, gökyüzü, kişi, cilt, saç, giysi ve derinlik maskeleri; sahneye göre derecelendirme
 - Otomatik rötuş: yüzdeki lekeleri ve düz alanlardaki toz lekelerini ölçümle bulup iyileştirir, cildi dokusunu koruyarak hafifçe dengeler; sonuç sıradan iyileştirme noktaları ve bir cilt maskesidir, tek güç ayarıyla değişir, geri alınır
+- Işıklandır: fotoğrafın üstünde sürüklenen en çok dört sanal ışık; derinlik modelinden yüzey yönü ve gölge hesaplanır, ortam ışığı ayrıca kısılır, beş hazır kurulum vardır. Sonuç fiziksel ölçüm değil, tek kareden tahmindir
 - Üç çalışma alanı: Basit (varsayılan; fotoğraf, sağda temel ayarlar), Renk masası, Vizör. Sahneyi derecelendir ve Otomatik rötuş her birinde üst çubukta, telefonda ilk sekmede
 - Efekt, detay ve optik ayarları
 - Fırça, doğrusal, radyal ve renk aralığı maskesi; iyileştirme ve klonlama; kırpma ve perspektif
@@ -33,6 +34,7 @@ Derleme adımı yok. Modüller ve Worker için bir HTTP sunucusu gerekir:
 - `js/scopes.js`: ölçüm ekranları
 - `js/ai.js`, `js/ai-worker.js`: yapay zekâ maskeleri
 - `js/retouch.js`: otomatik rötuş için leke ve toz ölçümü (model değil; cilt alanını kişi modeli verir)
+- `js/relight.js`: yüzey yönleri ve hazır ışık kurulumları (ışığın kendisi `js/gl.js` içindeki `rl` geçişinde)
 - `js/match.js`: renk eşleme
 - `js/cube.js`: `.cube` okuma ve yazma
 - `js/dial.js`: ayar kadranı

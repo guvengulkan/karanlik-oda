@@ -4,6 +4,7 @@
 import { mapper, curveFn, bendFn, active, PRIM } from './model.js';
 import { reduce } from './raw.js';
 import { SPACES, convert, gl3, working } from './color.js';
+import { DEEP, height, MAXL } from './relight.js';
 
 const HEAD = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2DArray; precision highp sampler3D;
@@ -59,7 +60,7 @@ const FS = {
       vec3 c2=enc(texture(S,o+d*px*2.2).rgb); float m=lum(c2); vec3 k=c2-m; vec3 dk=(k-ch0)/sc; float e2=(m-l0)/.12; float v=g*exp(-dot(dk,dk)-e2*e2); C+=k*v; wc+=v;}
     F=vec4(dec(mix(l0,L/wl,min(1.,amt.x*1.6))+mix(ch0,C/wc,min(1.,amt.y*1.6))),1);}`,
   main: GEO + `
-  uniform sampler2D S,AB,MID,LUT,HT; uniform sampler2DArray BR; uniform sampler3D CUBE; uniform float cubeM,cubeN; uniform bool hcOn; uniform vec3 pL,pG,pN,pO; uniform mat3 toS,fromS;
+  uniform sampler2D S,AB,MID,LUT,HT,RL; uniform bool rlOn; uniform sampler2DArray BR; uniform sampler3D CUBE; uniform float cubeM,cubeN; uniform bool hcOn; uniform vec3 pL,pG,pN,pO; uniform mat3 toS,fromS;
   uniform vec4 t1,t2,t3,t4,det,vg; uniform vec2 px,wh,gr; uniform bool bw,hdr,cvt; uniform mat3 labM,labI,outM; uniform float gam,dith; uniform float scale;
   uniform float mh[8],ms[8],ml[8]; uniform vec3 gs,gm,gh; uniform float bal;
   const int N=8; uniform int nm,show,showM; uniform vec4 mA[N],mB[N],m1[N],m2[N]; uniform vec3 m3[N],m5[N],mL[N]; uniform vec4 mK[N]; uniform vec2 asp;
@@ -93,7 +94,7 @@ const FS = {
     if(d.y>0.){vec3 g=sqrt(c); float t=max(.18,1.-.9*d.y*ab.z); c=max(vec3(0),(g-1.)/t+1.); c*=c;}
     else if(d.y<0.)c=mix(c,vec3(.72),-d.y*.6*(.35+.65*ab.z));
     vec3 wb=exp2(vec3(b.x*.7+b.y*.25,-b.y*.45,-b.x*.7+b.y*.25)); wb/=lum(wb); c*=wb*exp2(tc);
-    float ev=a.x, y=pow(clamp(exp2(base+ev),0.,1.),.4545);
+    float ev=a.x; if(rlOn){vec3 q=texture(RL,u).rgb; float k=max(lum(q),.004); c*=q/k; ev+=log2(k);} float y=pow(clamp(exp2(base+ev),0.,1.),.4545);
     ev+=a.w*1.9*(1.-smoothstep(0.,.62,y))+a.z*1.7*smoothstep(.38,1.,y);
     float D=L0-base; ev+=b.w*.75*D*exp(-abs(D)*.35)*(1.-.5*smoothstep(.75,1.,y));
     float Dm=clamp(L0-texture(MID,o).r,-1.2,1.2); ev+=d.x*.8*Dm;
@@ -132,6 +133,24 @@ const FS = {
     x+=(hash(gl_FragCoord.xy)-.5)*dith;
     if(show>=0){ov=clamp(ov,0.,1.); x=showM==2?vec3(ov):showM==1?mix(vec3(lum(x)*.45+.12),x,ov):mix(x,vec3(.95,.12,.1),ov*.55);}
     F=vec4(clamp(x,0.,1.),1);}`,
+  // Sanal ışıklar: S = yüzey yönü (rg) ve derinlik (b). Çıktı, kaynak karenin her noktası için ışık çarpanıdır.
+  rl: `uniform sampler2D S; uniform vec2 asp; uniform int nl; uniform float amb; uniform vec4 lA[${MAXL}],lB[${MAXL}]; uniform vec3 lC[${MAXL}]; const float Q=${DEEP};
+  void main(){
+    vec4 g=texture(S,o); vec2 xy=g.rg*2.-1.; float z2=1.-dot(xy,xy); vec3 n=normalize(vec3(xy,sqrt(max(z2,.02)))); vec3 P=vec3(o*asp,g.b*Q), acc=vec3(exp2(amb)); float solid=smoothstep(.008,.045,g.b);
+    if(solid>0.)for(int i=0;i<nl;i++){ vec3 v=lA[i].xyz-P; float d=length(v); vec3 l=v/max(d,1e-3); float w=lB[i].y, nd=max(0.,(dot(n,l)+w)/(1.+w)); nd*=mix(1.,nd,.35);
+      float r2=lA[i].w*lA[i].w, at=r2/(r2+d*d); at*=at; float k=lB[i].x*nd*at*solid; if(k<.002)continue;
+      if(lB[i].z>0.){ float oc=0., j=hash(gl_FragCoord.xy+float(i)*17.); const int N=30;
+        for(int s=0;s<N;s++){ float t=(float(s)+.4+.6*j)/float(N); t*=t; t=.012+t*.97; vec3 p=P+v*t; vec2 q=p.xy/asp; if(any(lessThan(q,vec2(0)))||any(greaterThan(q,vec2(1))))break;
+          float df=textureLod(S,q,0.).b*Q-p.z, b=.008+.03*t, pn=.012+.09*w*t; oc=max(oc,smoothstep(b,b+pn,df)*(1.-smoothstep(.2,.32,df))*(1.-.45*t)); if(oc>.98)break; }
+        k*=1.-oc*lB[i].z; }
+      acc+=lC[i]*k; }
+    F=vec4(acc,1);}`,
+  // Gölge kumlanmasını giderir; derinliğin değiştiği kenarı aşmaz. Kenardaki geçiş şeridi ne öne ne arkaya aittir: ışığını arkadan alır, yoksa konunun çevresinde hale olur.
+  rlb: `uniform sampler2D S,G; uniform vec2 px; void main(){ float d0=texture(G,o).b, lo=d0, hi=d0;
+    for(int i=0;i<16;i++){float t=float(i)*.7854, r=i<8?3.5:7.; float d=texture(G,o+vec2(cos(t),sin(t))*r*px).b; lo=min(lo,d); hi=max(hi,d);}
+    float gap=hi-lo; float ed=smoothstep(.05,.1,gap); if(ed>0.&&(d0-lo)/gap<.86)d0=mix(d0,lo,ed);
+    vec3 a=vec3(0); float w=0.; float st=1.+ed*1.1;
+    for(int y=-3;y<=3;y++)for(int x=-3;x<=3;x++){vec2 u=o+vec2(x,y)*px*st; float e=(texture(G,u).b-d0)/.02,k=exp(-float(x*x+y*y)/7.-e*e)+1e-7; a+=texture(S,u).rgb*k; w+=k;} F=vec4(a/w,1);}`,
   copy: `uniform sampler2D S; void main(){F=texture(S,o);}`,
   screen: `uniform sampler2D S,B; uniform vec4 rect; uniform vec2 res; uniform vec3 bg; uniform float split; uniform ivec2 zone; uniform float t; void main(){
     vec2 p=vec2(gl_FragCoord.x,res.y-gl_FragCoord.y),u=(p-rect.xy)/rect.zw;
@@ -270,7 +289,7 @@ export class Engine {
     return { tex, w, h, id: Math.random(), healKey: '[]', layers: [], hdr, half: true, space: 'rec2020' };
   }
   freeSource(s) {
-    if (!s) return; const gl = this.gl; gl.deleteTexture(s.tex); this.free(s.heal);
+    if (!s) return; const gl = this.gl; gl.deleteTexture(s.tex); this.free(s.heal); if (s.rl) { gl.deleteTexture(s.rl.g); this.free(s.rl.a); this.free(s.rl.b); }
     if (s.brush) { gl.deleteTexture(s.brush.tex); gl.deleteFramebuffer(s.brush.fbo); }
   }
   healed(s, spots) {
@@ -288,6 +307,19 @@ export class Engine {
     gl.disable(gl.BLEND); gl.bindTexture(gl.TEXTURE_2D, s.heal.tex); gl.generateMipmap(gl.TEXTURE_2D);
     s.healKey = key; return s.heal;
   }
+  // Işık haritası kaynak karenin koordinatlarında durur; kırpma ve dışa aktarma boyutu onu değiştirmez.
+  relit(s, rl) {
+    const geo = s.mats?.geo; if (!rl || !geo || !this.float) return null; const on = rl.lights.filter(l => !l.off && l.pow > 0).slice(0, MAXL); if (!on.length && !rl.amb) return null; const gl = this.gl;
+    if (s.rl && s.rl.geo !== geo) { gl.deleteTexture(s.rl.g); this.free(s.rl.a); this.free(s.rl.b); s.rl = null; }
+    if (!s.rl) { const g = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, g); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, geo.w, geo.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, geo.data); this.params(false); s.rl = { geo, g, a: this.target(geo.w, geo.h), b: this.target(geo.w, geo.h), key: '' }; }
+    const R = s.rl, key = JSON.stringify([rl.amb, on]); if (R.key === key) return R.b; R.key = key;
+    const long = Math.max(s.w, s.h), asp = [s.w / long, s.h / long], fill = f => { const v = on.map(f); return Array.from({ length: MAXL }, (_, i) => v[i] || v[0].map(() => 0)).flat(); };
+    const col = l => { const t = l.temp / 100, a = l.hue * Math.PI / 180, c = [104, 224, 344].map((q, i) => 2 ** ([.9, 0, -1.1][i] * t + Math.cos(a - (q - 104) * Math.PI / 180) * l.hs / 100 * 1.6)), m = .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; return c.map(v => v / m); };
+    const un = { S: R.g, asp, nl: on.length, amb: rl.amb }; if (on.length) Object.assign(un, { lA: fill(l => [l.x * asp[0], l.y * asp[1], height(l.z), .12 + l.reach / 100 * 1.1]), lB: fill(l => [l.pow / 100 * 5, .02 + l.soft / 100 * .75, l.shade / 100, 0]), lC: fill(col) });
+    this.pass('rl', R.a, un); this.pass('rlb', R.b, { S: R.a, G: R.g, px: [1 / geo.w, 1 / geo.h] }); return R.b;
+  }
+  // Işık haritasının parlaklığı (kurulumların gücünü ölçerek ayarlamak için).
+  litLum(s, rl) { const t = this.relit(s, rl); if (!t) return null; const gl = this.gl, a = new Float32Array(t.w * t.h * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo); gl.readPixels(0, 0, t.w, t.h, gl.RGBA, gl.FLOAT, a); const o = new Float32Array(t.w * t.h); for (let i = 0; i < o.length; i++) o[i] = .2126 * a[i * 4] + .7152 * a[i * 4 + 1] + .0722 * a[i * 4 + 2]; return o; }
   brushTex(w, h) {
     const gl = this.gl, tex = gl.createTexture(), T = gl.TEXTURE_2D_ARRAY;
     gl.bindTexture(T, tex); gl.texStorage3D(T, 1, gl.R8, w, h, 8);
@@ -341,7 +373,7 @@ export class Engine {
     for (let b = 0, i = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++, i += 4) d.set([dec(r / (n - 1)), dec(g / (n - 1)), dec(b / (n - 1)), 1], i);
     gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, n, 0, gl.RGBA, gl.FLOAT, d); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
     gl.bindTexture(gl.TEXTURE_2D, a); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array([1, 0, 0, 1])); this.params(false);
-    const flat = { ...active(e), masks: [], tex: 0, cla: 0, deh: 0, vig: 0, grain: 0, sharp: 0, nrl: 0, nrc: 0, spots: [], crop: { x: 0, y: 0, w: 1, h: 1 }, ang: 0, rot: 0, fx: false, fy: false, pv: 0, ph: 0, dist: 0, ca: 0 }, s = { w, h: n, layers: [] }, out = this.target(w, n, 'd');
+    const flat = { ...active(e), rl: null, masks: [], tex: 0, cla: 0, deh: 0, vig: 0, grain: 0, sharp: 0, nrl: 0, nrc: 0, spots: [], crop: { x: 0, y: 0, w: 1, h: 1 }, ang: 0, rot: 0, fx: false, fy: false, pv: 0, ph: 0, dist: 0, ca: 0 }, s = { w, h: n, layers: [] }, out = this.target(w, n, 'd');
     const un = { ...this.uniforms(s, flat, mapper(flat, w, n), { w, h: n, show: -1, showM: 0, cs: 'srgb' }), S: t, AB: a, MID: a, dith: 0 }, ns = this.live({ ...flat, nodes: (flat.nodes || []).filter(x => !x.mask) }), tmp = [this.target(w, n, 'd'), this.target(w, n, 'd'), this.target(w, n, 'd')];
     if (ns.length) { this.pass('main', tmp[2], un); this.tail(ns, flat, un, tmp[2], i => tmp[i % 2], out); } else this.pass('main', out, un); tmp.forEach(x => this.free(x));
     const f = new Float32Array(w * n * 4), o = new Float32Array(n ** 3 * 3); gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo); gl.readPixels(0, 0, w, n, gl.RGBA, gl.FLOAT, f); for (let i = 0; i < n ** 3; i++) o.set(f.subarray(i * 4, i * 4 + 3), i * 3);
@@ -368,9 +400,9 @@ export class Engine {
     const fl = f => { const r = M.flatMap(f), n = M.length ? r.length / M.length : 1; while (r.length < 8 * n) r.push(0); return r; };
     const ws = s.space || 'srgb', wk = working(ws), G = this.geo(map, e), px = [1 / w, 1 / h], scale = Math.max(w / map.w, 1e-3), hc = e.hc || {}, P = e.prim || PRIM(), cube = e.lut?.id && e.lut.mix ? this.cubes.get(e.lut.id) : null;
     const ch = (a, f) => [1, 2, 3].map(i => f(a[0] + a[i])), tint = c => { const [h, s] = c || [0, 0], a = h * Math.PI / 180; return [104, 224, 344].map(t => Math.cos(a - t * Math.PI / 180) * s / 100 * .55); };
-    const br = this.brushes(s, M), lut = this.curves(e.curve);
+    const lit = this.relit(s, e.rl), br = this.brushes(s, M), lut = this.curves(e.curve);
     const un = {
-      LUT: lut, BR: br, HT: this.bends(hc), hcOn: Object.values(hc).some(p => p.length), CUBE: cube || this.noCube, cubeM: cube ? q(e.lut.mix) : 0, cubeN: cube?.n || 2, toS: gl3(convert(ws, 'srgb')), fromS: gl3(convert('srgb', ws)),
+      LUT: lut, RL: lit || lut, rlOn: !!lit, BR: br, HT: this.bends(hc), hcOn: Object.values(hc).some(p => p.length), CUBE: cube || this.noCube, cubeM: cube ? q(e.lut.mix) : 0, cubeN: cube?.n || 2, toS: gl3(convert(ws, 'srgb')), fromS: gl3(convert('srgb', ws)),
       pL: ch(P.lift, v => v), pG: ch(P.gamma, v => 2 ** -v), pN: ch(P.gain, v => v), pO: ch(P.off, v => v), ...G, px, scale, bw: e.bw, hdr: !!s.hdr, ...wk, cvt: ws !== cs, outM: gl3(convert(ws, cs)), gam: SPACES[cs].gam,
       t1: [e.exp, q(e.con), q(e.hi), q(e.sh)], t2: [q(e.temp), q(e.tint), q(e.sat), q(e.cla)], t3: [q(e.tex), q(e.deh), q(e.vib), 0],
       wh: [q(e.wh), q(e.bl)], det: [q(e.sharp), e.srad, q(e.smask), 0], vg: [q(e.vig), q(e.vmid), q(e.vfea), 0], gr: [q(e.grain), q(e.gsize)],

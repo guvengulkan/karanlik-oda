@@ -2,9 +2,10 @@
 import { clamp, clone, look, pick, PRIM, STAGES, changed, bendFn, newNode, gradeOf } from './model.js';
 import { SCOPES, drawScope } from './scopes.js';
 const R = Math.PI / 180, wrap = d => (d % 360 + 360) % 360;
-export const PALS = [['wheels', 'Çarklar'], ['curves', 'Eğriler'], ['mixer', 'Renk'], ['mask', 'Maskeler'], ['ai', 'Yapay zekâ'], ['heal', 'Rötuş'], ['crop', 'Kırp'], ['detail', 'Detay ve efekt']];
+export const PALS = [['wheels', 'Çarklar'], ['curves', 'Eğriler'], ['mixer', 'Renk'], ['mask', 'Maskeler'], ['ai', 'Yapay zekâ'], ['light', 'Işıklandır'], ['heal', 'Rötuş'], ['crop', 'Kırp'], ['detail', 'Detay ve efekt']];
 const ADJ = ['exp', 'con', 'hi', 'sh', 'temp', 'tint', 'sat', 'cla', 'tex', 'deh'];
 const NODES = [['light', 'Işık', 'wheels'], ['prim', 'Çarklar', 'wheels'], ['curve', 'Ton eğrisi', 'curves'], ['color', 'Renk', 'mixer'], ['log', 'Log çarkları', 'wheels'], ['lut', 'LUT', 'lut'], ['look', 'Görünüm', 'looks'], ['fx', 'Efekt', 'detail'], ['detail', 'Detay', 'detail']];
+const chainOf = e => e.rl ? [['relight', 'Işıklandır', 'light'], ...NODES] : NODES;
 // Oklab tonu ile vektörskop açısı arasında köşe renkler üzerinden geçiş.
 const OK = [29, 110, 142, 195, 264, 328, 389], VS = [104, 164, 224, 284, 344, 404, 464];
 const lerp = (x, a, b) => { for (let i = 0; i < 6; i++) if (x <= a[i + 1]) return b[i] + (b[i + 1] - b[i]) * (x - a[i]) / (a[i + 1] - a[i]); return b[6]; };
@@ -83,6 +84,14 @@ export function createSuite(c) {
       for (const [k, t] of [['h', 'Ton kayması'], ['s', 'Doygunluk'], ['l', 'Parlaklık']]) h.append(col(t, el('div', { className: 'gn two' }, ...c.COL.map(([name, hex], i) => { const n = num(`${name}, ${t.toLocaleLowerCase('tr')}`, () => E().mix[k][i], v => E().mix[k][i] = v, { short: name }), q = (i + 7) % 8, r = (i + 1) % 8; n.classList.add('mx'); n.style.setProperty('--tr', `linear-gradient(90deg,${k === 'h' ? `${c.COL[q][1]},${hex},${c.COL[r][1]}` : k === 's' ? `#777,${hex}` : `#1c1c1c,${hex},#eee`})`); return n; })), ...(E().bw && k !== 'l' ? [hint('Siyah beyazda yalnız Parlaklık etkilidir.')] : [])));
     },
     mask(h) { pMasks(h); }, ai(h) { pAI(h); },
+    light(h) {
+      const r = c.lights(); if (!r) return h.append(col('Işıklandır', el('p', { textContent: 'Fotoğrafa sanal ışık yerleştirir. Derinliği model bulur; ışığın düşüşü ve gölgesi ona göre hesaplanır.' }), btn('Işık yerleştir', c.aiLight, undefined, { cls: 'wide' }), hint('Fotoğraf cihazından çıkmaz.')));
+      h.append(col('Kurulum', el('div', { className: 'g2' }, ...Object.entries(c.SETUPS).map(([k, [t]]) => btn(t, () => c.setup(k), r.kit === k))), hint('Işığı fotoğrafın üstünde sürükleyerek taşı.')));
+      const L = (k, t, o) => num(t, () => c.light()?.[k], v => c.lset(k, v), { ...o, end: () => c.commit(`Işık: ${t} ${Math.round(c.light()?.[k] ?? 0)}`) }), l = c.light();
+      const a = col('Işıklar', el('div', { className: 'g2' }, ...c.lightRow().map(([t, f, on]) => btn(t, f, on)), ...(r.lights.length < c.maxL ? [btn('Işık ekle', c.addLight)] : [])), ...(l ? [grid(...c.LP.map(([k, t, o]) => { const n = L(k, t, o); if (o.tip) n.title = o.tip; if (o.track) { n.classList.add('mx'); n.style.setProperty('--tr', o.track); } return n; }))] : [])); a.classList.add('wide2');
+      h.append(a, col('Fotoğrafın kendi ışığı', grid(num('Ortam ışığı', () => c.lights()?.amb, v => { if (c.lights()) c.lights().amb = v; }, { min: -4, max: 1, step: .05 })), hint('Kısarsan sanal ışıklar öne çıkar.')));
+      if (l) tools.push(btn(l.off ? 'Bu ışığı aç' : 'Bu ışığı kapat', () => { l.off = !l.off; c.touch(); c.commit(l.off ? 'Işık kapatıldı' : 'Işık açıldı'); c.build(); }), btn('Bu ışığı sil', c.delLight)); tools.push(btn('Tümünü kaldır', c.dropLights));
+    },
     heal(h) {
       const S = E().spots, u = c.heal, set = v => () => { u.clone = v; c.build(); };
       h.append(col('Rötuş', row(el('span', { className: 'seg' }, btn('İyileştir', set(false), !u.clone), btn('Klonla', set(true), u.clone))), grid(num('Boyut', () => u.r, v => { u.r = v; const s = E().spots.find(x => x.id === c.spot()); if (s) { s.r = v / 100; c.touch(); } }, { min: .3, max: 12, step: .1, dec: 1, def: 2.5, local: true, end: () => c.spot() && c.commit('Rötuş boyutu') })), hint((u.clone ? 'Klonla, kaynağı olduğu gibi kopyalar.' : 'İyileştir, kaynağın dokusunu alır, rengi çevreye uydurur.') + ' Kesik çizgili daire kaynaktır; sürükleyerek taşı.')),
@@ -177,7 +186,7 @@ export function createSuite(c) {
     const e = E(), item = (id, i, name, on, o) => { const im = el('img', { alt: '', src: thumbs[id] || BLANK }); im.dataset.n = id; const b = attr(el('button', { className: 'nb', onclick: o.go }, im, el('span', {}, el('em', { textContent: i }), name, o.dot ? el('u') : '', o.sm ? el('small', { textContent: o.sm }) : '')), { 'aria-current': !!o.cur }), t = attr(el('button', { className: 'nt', title: on ? 'Kapat' : 'Aç', onclick: o.flip }), { role: 'switch', 'aria-checked': on, 'aria-label': name + ' düğümü' }); return el('div', { className: 'nd' + (on ? '' : ' off') + (o.sub ? ' sub' : '') + (o.own ? ' own' : '') + (o.idle && !o.cur ? ' idle' : '') }, b, t); };
     let abc = 0; const maskItem = (m, j = e.masks.indexOf(m)) => item('m' + m.id, String.fromCharCode(97 + abc++), c.maskName(m, j, true), !m.off, { sub: 1, dot: ADJ.some(k => m[k]) || m.col?.[1], cur: m.id === c.maskId(), go: () => { sel = m.own || null; c.pickMask(m.id, true); setPal('mask'); }, flip: () => { m.off = !m.off; c.touch(); c.commit('Maske ' + (m.off ? 'kapatıldı' : 'açıldı')); nodes(); } });
     const list = [], off = e.off ||= {}; let i = 0;
-    for (const [id, name, p] of NODES) {
+    for (const [id, name, p] of chainOf(e)) {
       list.push(item(id, ++i, name, !off[id], { sm: id === 'look' && e.lk ? e.lk.name || 'Kayıtlı görünüm' : id === 'lut' && e.lut?.id ? c.luts().find(l => l.id === e.lut.id)?.name || 'Eksik LUT' : '', dot: changed(e, id), idle: !changed(e, id) && !off[id], cur: at === 'lut' || at === 'look' ? id === at && !c.maskId() && !sel : p === pal && (p === 'wheels' ? log ? id === 'log' : id === (at === 'light' ? 'light' : 'prim') : p !== 'detail' || id === (at === 'detail' ? 'detail' : 'fx')) && !c.maskId() && !sel, go: () => { at = id; sel = null; c.pickMask(null, true); if (id === 'lut' || id === 'look') { left = id === 'lut' ? 'lut' : 'looks'; store.set('left', left); build(); } else { if (p === 'wheels') { log = id === 'log'; store.set('log', log); } setPal(p); } }, flip: () => { off[id] = !off[id]; c.touch(); c.commit(`${name} ${off[id] ? 'kapatıldı' : 'açıldı'}`); nodes(); } }));
       if (id === 'light') e.masks.forEach((m, j) => (e.nodes || []).some(n => n.id === m.own) || list.push(maskItem(m, j)));
     }
@@ -187,7 +196,7 @@ export function createSuite(c) {
   }
   // Her düğümün küçük resmi, zincirin o noktaya kadarki sonucudur.
   function paint() {
-    if (!c.active() || !c.cur() || !c.tiny() || c.dragging()) return; const cur = c.cur(), e = E(), ids = NODES.map(n => n[0]), jobs = [];
+    if (!c.active() || !c.cur() || !c.tiny() || c.dragging()) return; const cur = c.cur(), e = E(), ids = chainOf(E()).map(n => n[0]), jobs = [];
     ids.forEach((id, i) => jobs.push(() => { const off = { ...e.off }; ids.slice(i + 1).forEach(k => off[k] = true); thumbs[id] = c.small({ ...e, off, nodes: [] }, 96); set(id); })); (e.nodes || []).forEach((n, i) => jobs.push(() => { thumbs[n.id] = c.small({ ...e, nodes: e.nodes.slice(0, i + 1) }, 96); set(n.id); })); e.masks.forEach(m => jobs.push(() => { thumbs['m' + m.id] = c.matteURL(m, 96); set('m' + m.id); }));
     const set = id => { const im = $(`#nodes img[data-n="${id}"]`); if (im) im.src = thumbs[id]; }, run = () => { if (cur !== c.cur() || c.dragging()) return; const j = jobs.shift(); if (j) { j(); requestAnimationFrame(run); } }; run();
   }
@@ -209,7 +218,7 @@ export function createSuite(c) {
     h.append(el('div', { className: 'list' }, attr(el('button', { className: 'g', textContent: 'LUT yok', onclick: () => { e.lut = { id: '', mix: 100 }; c.touch(); c.commit('LUT kaldırıldı'); build(); } }), { 'aria-pressed': !e.lut.id }), ...L.map(l => el('div', {}, attr(el('button', { className: 'g', textContent: l.name, title: `${l.name}, ${l.n}³`, onclick: () => { E().lut = { id: l.id, mix: E().lut.mix || 100 }; c.touch(); c.commit('LUT: ' + l.name); build(); } }), { 'aria-pressed': e.lut.id === l.id }), attr(el('button', { className: 'ic', textContent: '×', onclick: () => c.lutDel(l.id) }), { 'aria-label': l.name + ' LUT’unu sil' })))), hint('İndirilen .cube, Resolve, Premiere ve Photoshop’ta açılır. Maske, netlik ve gren LUT’a girmez.'));
   }
 
-  function setPal(p, keep) { pal = p; if (!keep && !['wheels', 'curves', 'mask', 'ai'].includes(p)) sel = null; store.set('pal', p); const t = { crop: 'crop', heal: 'heal', mask: 'mask', ai: 'mask' }[p] || 'edit'; if (!c.setTool(t)) build(true); }
+  function setPal(p, keep) { pal = p; if (!keep && !['wheels', 'curves', 'mask', 'ai'].includes(p)) sel = null; store.set('pal', p); const t = { crop: 'crop', heal: 'heal', mask: 'mask', ai: 'mask', light: 'light' }[p] || 'edit'; if (!c.setTool(t)) build(true); }
   function build(all) {
     if (!c.active()) return; if (all) return c.build(); tools.length = 0; bendEl = null;
     $('#ptabs').replaceChildren(...PALS.map(([k, t]) => btn(t, () => { at = ''; const nm = k === 'mask' && node()?.mask; if (nm && e0().masks.some(m => m.id === nm && m.own)) c.pickMask(nm, true); else if (k !== 'mask') c.pickMask(null, true); setPal(k); }, pal === k)), el('span', { className: 'gap' })); const h = $('#deckc'), x = h.scrollLeft, tops = [...h.children].map(k => k.scrollTop), same = h.dataset.p === pal; h.dataset.p = pal; h.replaceChildren();
@@ -221,5 +230,5 @@ export function createSuite(c) {
   /* Palet yüksekliği */
   const grip = $('#grip'), H0 = () => store.get('ph', 0), size = v => { if (v) document.body.style.setProperty('--ph', clamp(v, 250, Math.max(260, innerHeight * .6)) + 'px'); else document.body.style.removeProperty('--ph'); store.set('ph', v); drawBend(); c.redraw(); scopes(); }; if (H0()) size(H0());
   let g0 = null; grip.onpointerdown = e => { grip.setPointerCapture(e.pointerId); g0 = { y: e.clientY, h: $('#deck2').offsetHeight }; }; grip.onpointermove = e => { if (g0) size(g0.h + g0.y - e.clientY); }; grip.onpointerup = grip.onpointercancel = () => g0 = null; grip.ondblclick = () => size(0); grip.onkeydown = e => { const d = { ArrowUp: 16, ArrowDown: -16 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); size($('#deck2').offsetHeight + d); } };
-  return { build, node, bind, wheelsIn, prims, nodes, library, scopes, setPal, bendAt, drawBend, pal: () => pal, fromTool: t => { if (t === 'edit') { if (['crop', 'heal', 'mask', 'ai'].includes(pal)) pal = 'wheels'; } else if (t === 'mask') { if (pal !== 'ai') pal = 'mask'; } else if (t === 'crop' || t === 'heal') pal = t; store.set('pal', pal); }, left: k => { left = k; store.set('left', k); library(); } };
+  return { build, node, bind, wheelsIn, prims, nodes, library, scopes, setPal, bendAt, drawBend, pal: () => pal, fromTool: t => { if (t === 'edit') { if (['crop', 'heal', 'mask', 'ai', 'light'].includes(pal)) pal = 'wheels'; } else if (t === 'mask') { if (pal !== 'ai') pal = 'mask'; } else if (t === 'crop' || t === 'heal' || t === 'light') pal = t; store.set('pal', pal); }, left: k => { left = k; store.set('left', k); library(); } };
 }
