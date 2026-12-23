@@ -10,6 +10,7 @@ Site: https://guvengulkan.github.io/karanlik-oda/
 - Işık, renk, eğri, renk karıştırıcı, renk derecelendirme, efekt, detay ve optik ayarları
 - Fırça, doğrusal ve radyal maske; iyileştirme ve klonlama; kırpma ve perspektif
 - JPEG, PNG, WebP ve 16 bit TIFF dışa aktarma; sRGB, Display P3, Adobe RGB, ProPhoto RGB
+- Vizör arayüzü: tam ekran fotoğraf, ayar kadranı, bütün ayarları açan panel ve ışık kaybını ölçüp öneri sunan yardımcı Obi
 
 ## Yerelde çalıştırma
 
@@ -20,6 +21,8 @@ Derleme adımı yok. Modüller ve Worker için bir HTTP sunucusu gerekir:
 ## Dosyalar
 
 - `js/app.js`: arayüz ve komutlar
+- `js/dial.js`: ayar kadranı
+- `js/obi.js`: Obi'nin çizimi ve ışık ölçümü
 - `js/gl.js`: WebGL işleme hattı
 - `js/model.js`: düzenleme verisi, geometri, eğriler, hazır görünümler
 - `js/raw.js`: RAW çözme ve başlangıç pozlaması

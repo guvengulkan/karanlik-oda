@@ -128,7 +128,7 @@ const FS = {
     vec2 p=vec2(gl_FragCoord.x,res.y-gl_FragCoord.y),u=(p-rect.xy)/rect.zw;
     if(any(lessThan(u,vec2(0)))||any(greaterThan(u,vec2(1)))){F=vec4(bg,1);return;}
     vec3 c=p.x<split*res.x?texture(B,u).rgb:texture(S,u).rgb;
-    if(zone.x>=0){float y=lum(c); int z=min(10,int(y*11.)); c=z==zone.x?mix(vec3(y),vec3(1.,.82,.2),.78):vec3(y*.55+.1);}
+    if(zone.x>=0){float y=lum(c); int z=min(10,int(y*11.)); c=z==zone.x?mix(vec3(y),vec3(1.,.36,.62),.78):vec3(y*.55+.1);}
     if(zone.y==1){float mx=max(c.r,max(c.g,c.b)); if(mx>=.996)c=vec3(1.,.15,.1); else if(mx<=.006)c=vec3(.15,.4,1.);}
     F=vec4(c,1);}`,
 };

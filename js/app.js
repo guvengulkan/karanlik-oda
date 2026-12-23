@@ -3,6 +3,8 @@ import { uid, clone, clamp, look, geom, fresh, freshRaw, pick, newMask, mapper, 
 import { openFile, isPhoto, decode, shrink, turned, nice, keepExif, writeExif, exifOf, tiff, embedIcc, toBlob, save, zip, db } from './io.js';
 import { SPACES, icc } from './color.js';
 import { develop, reduce, baseEV } from './raw.js';
+import { createDial } from './dial.js';
+import { createObi, advise, where } from './obi.js';
 
 const $ = s => document.querySelector(s), stage = $('#stage'), ov = $('#ov'), panel = $('#panel');
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -25,13 +27,25 @@ const brush = { r: 6, soft: 60, erase: false }, heal = { r: 2.5, clone: false };
 const E = () => cur.edit, mask = () => cur && E().masks.find(m => m.id === maskId);
 
 let toastT; function toast(msg, act, fn) { const t = $('#toast'); t.replaceChildren(msg); if (act) t.append(el('button', { textContent: act, onclick: () => { t.hidden = true; fn(); } })); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, act ? 7000 : 4500); }
-const busy = m => { $('#busy').hidden = !m; $('#busy').textContent = m || ''; };
+const busy = m => { $('#busy').hidden = !m; $('#busy').textContent = m || ''; mood(); };
 
 /* ---------- çizim ---------- */
 const full = () => tool === 'crop';
 let mapKey = '', mapVal; const map = () => { const e = E(), k = JSON.stringify([src.id, pick(e, geom()), full()]); return k === mapKey ? mapVal : (mapKey = k, mapVal = mapper(e, src.w, src.h, full())); };
-const fitZ = m => Math.min((W - (W > 600 ? 56 : 24)) / m.w, (H - (W > 600 ? 56 : 24)) / m.h, 6);
-function rect() { const m = map(), z = view.fit || full() ? fitZ(m) : view.z, w = m.w * z, h = m.h * z, f = view.fit || full(); return { x: (W - w) / 2 + (f ? 0 : view.px), y: (H - h) / 2 + (f ? 0 : view.py), w, h, z }; }
+/* Yerleşim: kadran açıkken fotoğraf bütün ekranı kaplar (sinema); panel açıkken ya da "Düz zemin" seçiliyken boş alana bütünüyle sığar. */
+let pro = store.get('pro', false), desk = store.get('desk', false), A = { x: 0, y: 0, w: 1, h: 1 };
+const dialOn = () => tool === 'edit' && !pro, phone = () => innerWidth <= 860;
+function layout() {
+  const b = document.body; b.classList.toggle('dialing', dialOn()); $('#full').hidden = tool !== 'edit'; $('#full').textContent = pro ? 'Kadrana dön' : 'Tüm ayarlar';
+  W = stage.clientWidth; H = stage.clientHeight; if (!W) return;
+  const ph = phone(), box = s => $(s).getBoundingClientRect();
+  if (dialOn()) { const side = 346, k = ph ? clamp(W / 630, .56, .8) : clamp(Math.min(H / 1000, (W - side - 118) / 890), .56, 1), mid = ph ? W / 2 : Math.min(W / 2, W - side - 445 * k), h = Math.round(212 * k + 46), w = Math.round(Math.min(1000 * k, W)); Object.assign($('#dial').style, { left: mid + 'px', width: w + 'px', height: h + 'px', clipPath: `circle(${500 * k}px at 50% ${500 * k}px)` }); $('#dial').style.setProperty('--k', k); dial.size(w, h, k); document.body.style.setProperty('--fb', h + 44 + 'px'); }
+  const y = (ph ? $('#film').hidden ? box('#bar').bottom : box('#film').bottom : Math.max(box('header').bottom, box('#bar').bottom)) + 12, x = ph ? 10 : $('#film').hidden ? 28 : box('#film').right + 18;
+  const r = ph ? W - 10 : box('aside').left - 20, d = dialOn() ? box('#dial').top - 10 : ph ? box('aside').top - 10 : H - 24; A = { x, y, w: Math.max(60, r - x), h: Math.max(60, d - y) };
+}
+const cover = m => { if (!dialOn() || desk) return 0; const z = Math.max(W / m.w, H / m.h); return W * H / (m.w * m.h * z * z) > .6 ? z : 0; };
+const fitZ = m => cover(m) || Math.min(A.w / m.w, A.h / m.h, 6);
+function rect() { const m = map(), f = view.fit || full(), z = f ? fitZ(m) : view.z, w = m.w * z, h = m.h * z; return f && !cover(m) ? { x: A.x + (A.w - w) / 2, y: A.y + (A.h - h) / 2, w, h, z } : { x: (W - w) / 2 + (f ? 0 : view.px), y: (H - h) / 2 + (f ? 0 : view.py), w, h, z }; }
 const toImg = (x, y) => { const r = rect(); return [(x - r.x) / r.w, (y - r.y) / r.h]; };
 const toSrc = (x, y) => map().fwd(...toImg(x, y));
 const toScr = (u, v) => { const r = rect(), [a, b] = map().inv(u, v); return [r.x + a * r.w, r.y + b * r.h]; };
@@ -39,7 +53,7 @@ const beforeOf = e => ({ ...fresh(), ...pick(e, geom()) });
 
 function touch() { dirty = true; histDirty = true; schedule(); }
 let raf = 0; const schedule = () => { raf ||= requestAnimationFrame(draw); };
-const drag = () => { busyDrag = true; clearTimeout(idleT); idleT = setTimeout(() => { busyDrag = false; touch(); }, 180); };
+const drag = () => { busyDrag = true; clearTimeout(idleT); idleT = setTimeout(() => { busyDrag = false; touch(); }, 180); hush(); };
 let out, bef;
 function draw() {
   raf = 0; if (!eng || eng.gl.isContextLost()) return;
@@ -55,7 +69,7 @@ function draw() {
     if (set === 'view') eng.freeSet('hi');
     bef = needBef ? eng.render(src, beforeOf(E()), { ...sz, set: 'before' }) : null; if (!needBef) eng.freeSet('before');
     dirty = false;
-    if (histDirty) { lastHist = bins(eng.histogram(out)); drawHist(); histDirty = false; }
+    if (histDirty) { lastHist = bins(eng.histogram(out)); drawHist(); histDirty = false; meter(); }
   }
   if (needBef && !bef) { dirty = true; return draw(); }
   eng.present(out, bef, { rect: [r.x * dpr, r.y * dpr, r.w * dpr, r.h * dpr], bg: [bg, bg, bg], split: hold ? 2 : full() ? -1 : split ?? -1, zone: [zoneHover >= 0 ? zoneHover : zonePin, +showClip] });
@@ -75,11 +89,11 @@ function area(g, b, w, h, col) {
 function ctx(c) { const w = c.clientWidth, h = c.clientHeight, D = devicePixelRatio || 1; if (c.width !== Math.round(w * D) || c.height !== Math.round(h * D)) { c.width = Math.round(w * D); c.height = Math.round(h * D); } const g = c.getContext('2d'); g.setTransform(D, 0, 0, D, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h]; }
 function drawHist() {
   const [g, w, h] = ctx($('#hist')); if (!lastHist) return;
-  if (hReg) { const i = REG.indexOf(hReg); g.fillStyle = '#3d3d3d'; g.fillRect(hReg[2] * w, 0, ((REG[i + 1]?.[2] ?? 1) - hReg[2]) * w, h); }
+  if (hReg) { const i = REG.indexOf(hReg); g.fillStyle = '#125d54'; g.fillRect(hReg[2] * w, 0, ((REG[i + 1]?.[2] ?? 1) - hReg[2]) * w, h); }
   g.globalCompositeOperation = 'lighter';
-  if (cur?.edit.bw && !cur.edit.grade.s[1]) area(g, lastHist[3], w, h, '#bbb'); else ['#96201e', '#1e8c28', '#1e2896'].forEach((c, i) => area(g, lastHist[i], w, h, c));
+  if (cur?.edit.bw && !cur.edit.grade.s[1]) area(g, lastHist[3], w, h, '#bbb'); else ['#a8305c', '#1f9a55', '#2b4fa8'].forEach((c, i) => area(g, lastHist[i], w, h, c));
   g.globalCompositeOperation = 'source-over';
-  if (hReg) { g.fillStyle = '#fff'; g.font = '600 13px Archivo,Arial'; g.fillText(hReg[1] + '  ' + +E()[hReg[0]].toFixed(2), 8, 18); }
+  if (hReg) { g.fillStyle = '#fff'; g.font = '600 14px Saira,Arial'; g.fillText(hReg[1] + '  ' + +E()[hReg[0]].toFixed(2), 8, 18); }
   if (curveEl?.isConnected) drawCurve();
 }
 {
@@ -105,10 +119,10 @@ function commit(label) {
   const s = JSON.stringify(E()); if (cur.hist[cur.hi]?.s === s) return;
   cur.hist = cur.hist.slice(Math.max(0, cur.hi - 120), cur.hi + 1); cur.hist.push({ label, s }); cur.hi = cur.hist.length - 1; after();
 }
-function after() { const p = cur; marks(); if (tool === 'hist') build(); clearTimeout(p.saveT); p.saveT = setTimeout(() => { thumb(p); persist(p); }, 500); }
-function go(i) { if (!cur || i < 0 || i >= cur.hist.length) return; cur.hi = i; cur.edit = JSON.parse(cur.hist[i].s); if (!mask()) maskId = null; spotId = null; touch(); tool === 'edit' ? refresh() : build(); after(); }
+function after() { const p = cur; marks(); if (tool === 'hist') build(); clearTimeout(p.saveT); p.saveT = setTimeout(() => { thumb(p); persist(p); }, 500); look2(); }
+function go(i) { hush(); if (!cur || i < 0 || i >= cur.hist.length) return; cur.hi = i; cur.edit = JSON.parse(cur.hist[i].s); if (!mask()) maskId = null; spotId = null; touch(); tool === 'edit' ? refresh() : build(); after(); }
 let warned = false;
-const persist = p => db.put({ id: p.id, name: p.name, blob: p.blob, edit: p.edit, rating: p.rating, exif: p.exif, order: p.order, sample: p.sample, raw: p.raw, prot: p.prot, ex: p.ex, lin: p.lin, base: p.base, gain: p.gain }).catch(() => { if (!warned) { warned = true; toast('Bu tarayıcı fotoğrafları saklayamıyor. Sekmeyi kapatmadan dışa aktar.'); } });
+const persist = p => db.put({ id: p.id, name: p.name, blob: p.blob, edit: p.edit, rating: p.rating, exif: p.exif, order: p.order, sample: p.sample, raw: p.raw, prot: p.prot, ex: p.ex, lin: p.lin, base: p.base, gain: p.gain, mute: p.mute }).catch(() => { if (!warned) { warned = true; toast('Bu tarayıcı fotoğrafları saklayamıyor. Sekmeyi kapatmadan dışa aktar.'); } });
 function marks() { const has = !!cur; $('#undo').disabled = !has || cur.hi < 1; $('#redo').disabled = !has || cur.hi >= cur.hist.length - 1; $('#paste').disabled = !clip || !has; for (const i of ['copy', 'reset', 'export', 'cmp', 'clip', 'zin', 'zout', 'zfit']) $('#' + i).disabled = !has; }
 
 /* ---------- fotoğraflar ---------- */
@@ -142,12 +156,12 @@ async function load(p) {
 function make(o) { const e = { ...(o.raw ? freshRaw() : fresh()), ...o.edit }; const p = { rating: 0, exif: {}, order: Date.now() + Math.random(), ...o, edit: e, id: o.id || uid(), hi: 0 }; p.hist = [{ label: o.id ? 'Kayıtlı hâl' : 'İçe aktarıldı', s: JSON.stringify(e) }]; return p; }
 async function select(id) {
   const p = photos.find(x => x.id === id); if (!p) return;
-  cur = p; maskId = spotId = null; pending = null; wbPick = false; Object.assign(view, { fit: true, px: 0, py: 0 }); $('#empty').hidden = true;
+  hush(); cur = p; maskId = spotId = null; pending = null; wbPick = false; Object.assign(view, { fit: true, px: 0, py: 0 }); $('#empty').hidden = true;
   film(); marks(); info(); store.set('cur', id); busy(p.raw && !rawMem.has(p.id) ? 'RAW işleniyor…' : 'Açılıyor…');
   try {
     const s = await load(p); if (cur !== p) { eng.freeSource(s); return; }
     eng.freeSource(src); eng.freeSource(tiny); src = s;
-    tiny = little(p); busy(); info(); marks(); build(); touch();
+    tiny = little(p); busy(); info(); marks(); build(); touch(); look2();
   } catch (e) { busy(); toast(e.message); }
 }
 async function add(files) {
@@ -171,20 +185,18 @@ function remove(ids) {
   const n = photos[Math.min(i, photos.length - 1)]; if (n) { sel.add(n.id); select(n.id); } else none();
   toast(gone.length > 1 ? gone.length + ' fotoğraf kaldırıldı.' : 'Fotoğraf kaldırıldı.', 'Geri al', back);
 }
-function none() { cur = null; eng.freeSource(src); src = null; lastHist = null; drawHist(); $('#empty').hidden = false; film(); marks(); info(); build(); schedule(); }
+function none() { hush(); cur = null; eng.freeSource(src); src = null; lastHist = null; drawHist(); $('#empty').hidden = false; film(); marks(); info(); build(); schedule(); }
 function rate(p, n) { p.rating = p.rating === n ? 0 : n; persist(p); film(); }
+function stars() { $('#rate').replaceChildren(...!cur ? [] : [1, 2, 3, 4, 5].map(k => attr(el('button', { textContent: '★', className: k <= cur.rating ? 'on' : '', title: `${k} yıldız (${k})`, onclick: () => rate(cur, k) }), { 'aria-label': k + ' yıldız', 'aria-pressed': k <= cur.rating }))); }
 function film() {
-  const f = $('#film'), left = f.scrollLeft; f.replaceChildren(...photos.map((p, i) => {
+  const f = $('#film'), left = f.scrollLeft, top = f.scrollTop, was = f.hidden; stars(); f.replaceChildren(...photos.map((p, i) => {
     p.img = el('img', { src: p.thumb || '', alt: '', draggable: false });
     const b = attr(el('button', { title: p.name, onclick: e => {
       if (e.shiftKey && cur) { const a = photos.indexOf(cur); photos.slice(Math.min(a, i), Math.max(a, i) + 1).forEach(x => sel.add(x.id)); film(); info(); return; }
       if (e.ctrlKey || e.metaKey) { sel.has(p.id) && p !== cur ? sel.delete(p.id) : sel.add(p.id); film(); info(); return; }
       sel = new Set([p.id]); if (p !== cur) select(p.id); else film(); } }, p.img), { 'aria-label': p.name, 'aria-current': p === cur });
-    const st = el('span'); for (let k = 1; k <= 5; k++) st.append(attr(el('button', { textContent: '★', className: k <= p.rating ? 'on' : '', onclick: () => rate(p, k) }), { 'aria-label': k + ' yıldız' }));
-    const d = el('div', { className: 'fr' + (sel.has(p.id) && sel.size > 1 ? ' sel' : '') }, b, el('div', { className: 'n' }, el('span', { textContent: i + 1 }), st));
-    if (p === cur) { b.insertAdjacentHTML('beforeend', '<svg class="ring" viewBox="0 0 100 78" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" vector-effect="non-scaling-stroke" d="M12 9C34 1 78 2 93 9c6 12 5 48 0 60-18 7-66 8-86 1C1 56 1 20 8 7c8-5 24-5 34-4"/></svg>'); }
-    return d;
-  })); f.scrollLeft = left; f.hidden = !photos.length; const c = f.querySelector('.ring')?.closest('.fr'); if (c && (c.offsetLeft < f.scrollLeft || c.offsetLeft + c.offsetWidth > f.scrollLeft + f.clientWidth)) f.scrollLeft = c.offsetLeft - 40;
+    return el('div', { className: 'fr' + (sel.has(p.id) && sel.size > 1 ? ' sel' : '') }, b, attr(el('span', { className: 'n', textContent: '★'.repeat(p.rating) }), { 'aria-label': p.rating ? p.rating + ' yıldız' : '' }));
+  })); f.scrollLeft = left; f.scrollTop = top; f.hidden = !photos.length; f.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); if (was !== f.hidden) { layout(); touch(); }
 }
 function info() { $('#info').textContent = !cur ? '' : sel.size > 1 ? sel.size + ' fotoğraf seçili. Yapıştırma ve dışa aktarma hepsine uygulanır.' : [cur.sample ? cur.name + ' (yapay örnek kare)' : cur.name, cur.exif?.camera, cur.exif?.lens, cur.exif?.shot, cur.raw && src?.hdr ? 'RAW, 16 bit' : ''].filter(Boolean).join(', '); }
 
@@ -211,10 +223,42 @@ const P = (b, label, k, min = -100, max = 100, o) => slider(b, label, min, max, 
 function build() {
   refreshers = []; nid = 0; const top = panel.scrollTop; panel.replaceChildren(); curveEl = null;
   [...$('#rail').children].forEach((b, i) => b.setAttribute('aria-pressed', TOOLS[i][0] === tool));
-  if (cur && src) ({ edit: pEdit, crop: pCrop, heal: pHeal, mask: pMask, looks: pLooks, hist: pHist })[tool]();
+  layout(); refreshers.push(() => dial.show()); if (dialOn()) { wbMark(); dial.show(); }
+  if (cur && src && !dialOn()) ({ edit: pEdit, crop: pCrop, heal: pHeal, mask: pMask, looks: pLooks, hist: pHist })[tool]();
   panel.scrollTop = top; if (lastHist) drawHist(); drawOverlay();
 }
-function setTool(t) { if (t === tool) return; tool = t; pending = null; wbPick = false; view.fit ||= t === 'crop'; panel.scrollTop = 0; build(); touch(); }
+function setTool(t) { if (t === tool) return; hush(); tool = t; pending = null; wbPick = false; view.fit ||= t === 'crop'; panel.scrollTop = 0; build(); touch(); look2(); }
+
+/* ---------- kadran ---------- */
+const dial = createDial($('#dial'), { get: k => cur && src ? E()[k] : 0, set: (k, v) => { if (cur && src) { E()[k] = v; drag(); touch(); } }, end: n => { if (cur && src) commit(n); }, onPick: () => wbMark() });
+const wbMark = () => { $('#dwb').hidden = !['temp', 'tint'].includes(dial.key()); press('#dwb', wbPick); };
+const pickGray = () => { wbPick = !wbPick; build(); if (wbPick) toast('Fotoğrafta gri ya da beyaz olması gereken bir yere tıkla.'); };
+const toggleFull = () => { if (tool !== 'edit') return; pro = !pro; store.set('pro', pro); panel.scrollTop = 0; hush(); build(); touch(); look2(); };
+const toggleDesk = () => { desk = !desk; store.set('desk', desk); press('#desk', desk); view.fit = true; view.px = view.py = 0; layout(); touch(); };
+
+/* ---------- Obi ---------- */
+const obi = createObi($('#obib')); let obiOn = store.get('obi', true), warn = null, doneT = 0, lookT = 0;
+function mood() { if (obiOn) obi.state(!$('#busy').hidden || $('#xgo').disabled ? 'work' : doneT ? 'done' : warn ? 'warn' : 'idle'); }
+function speak(text, ...acts) { if (!obiOn) return; const s = $('#say'); s.replaceChildren(el('p', { textContent: text }), el('div', {}, ...acts.map(([t, f], i) => el('button', { textContent: t, className: i ? '' : 'main', onclick: () => { s.hidden = true; f?.(); } })))); s.hidden = false; }
+function hush() { clearTimeout(lookT); if (warn) { warn = null; $('#say').hidden = true; mood(); if (cur && src) drawOverlay(); } }
+function meter() { let n = 0, t = 0; lastHist[3].forEach((v, i) => { n += v; t += v * i; }); obi.light(t / n / 255); }
+const pct = v => '%' + (v * 100).toLocaleString('tr-TR', { maximumFractionDigits: v < .1 ? 1 : 0 });
+function look2() { clearTimeout(lookT); if (obiOn) lookT = setTimeout(inspect, 900); }
+// Kare durulunca küçük kopyada ışık kaybını ölçer; öneri yalnız denenip işe yaradıysa sunulur.
+function inspect() {
+  if (!cur || !src || !tiny || !obiOn || tool !== 'edit' || busyDrag || act || !$('#busy').hidden || document.querySelector('dialog[open]')) return;
+  const e = E(), m = mapper(e, tiny.w, tiny.h), k = Math.min(1, 300 / Math.max(m.w, m.h)), w = Math.max(1, Math.round(m.w * k)), h = Math.max(1, Math.round(m.h * k));
+  const shot = o => eng.read(eng.render(tiny, { ...e, ...o }, { w, h, set: 'thumb' })), base = eng.read(eng.render(tiny, beforeOf(e), { w, h, set: 'thumb' }));
+  const a = advise(shot, e, base, !!src.hdr, cur.mute), calm = cur.calm; cur.calm = false; if (!a) return hush();
+  if (calm) return; // kendi önerisinin ardından hemen yeniden konuşmaz
+  const p = cur, skip = () => { p.mute = { ...p.mute, [a.kind]: 1 }; persist(p); hush(); }; warn = { ...a, box: where(shot({}), w, h, a.kind) }; mood(); drawOverlay();
+  if (!a.fix) return speak('Bu alan tamamen yanmış, ayrıntı kalmamış.', ['Tamam', skip]);
+  const [key, v] = Object.entries(a.fix)[0], n = { hi: 'Parlak alanları', bl: 'Siyahları', sh: 'Gölgeleri' }[key];
+  speak(`${n} ${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} yaparsam kayıp ${pct(a.share)} yerine ${pct(a.left)} olur.`, ['Uygula', () => { hush(); p.calm = true; E()[key] = v; touch(); refresh(); commit('Obi: ' + n.replace(/[ıi]$/, '').replace(/ları?$/, 'lar')); }], ['Geç', skip]);
+}
+function showObi(on) { obiOn = on; store.set('obi', on); $('#obi').hidden = !on; $('#obion').checked = on; if (!on) { warn = null; $('#say').hidden = true; if (cur && src) drawOverlay(); } else { mood(); look2(); } }
+$('#obib').onclick = () => { if (!$('#say').hidden) { if (!warn) $('#say').hidden = true; return; } speak(cur ? 'Işığı izliyorum. Ayrıntı kaybolursa yerini gösteririm.' : 'Bir fotoğraf ekle, ışığına birlikte bakalım.', ['Yeniden ölç', () => { if (cur) { cur.mute = null; persist(cur); inspect(); if (!warn) speak('Baktım, belirgin bir ışık kaybı yok.', ['Tamam']); } }], ['Obi’yi gizle', () => { showObi(false); toast('Obi gizlendi. Yardım penceresinden geri çağırabilirsin.', 'Geri al', () => showObi(true)); }]); };
+$('#obion').onchange = e => showObi(e.target.checked);
 
 /* Düzenle */
 function pEdit() {
@@ -223,7 +267,7 @@ function pEdit() {
     P(b, 'Pozlama', 'exp', -5, 5, { step: .05 }); P(b, 'Kontrast', 'con'); P(b, 'Parlak alanlar', 'hi'); P(b, 'Gölgeler', 'sh'); P(b, 'Beyazlar', 'wh'); P(b, 'Siyahlar', 'bl');
   });
   section('Renk', b => {
-    btns(b, ['Griyi seç', () => { wbPick = !wbPick; build(); if (wbPick) toast('Fotoğrafta gri ya da beyaz olması gereken bir yere tıkla.'); }, wbPick], ['Siyah beyaz', () => { E().bw = !E().bw; touch(); commit('Siyah beyaz'); build(); }, E().bw]);
+    btns(b, ['Griyi seç', pickGray, wbPick], ['Siyah beyaz', () => { E().bw = !E().bw; touch(); commit('Siyah beyaz'); build(); }, E().bw]);
     P(b, 'Sıcaklık', 'temp', -100, 100, { track: T_TEMP }); P(b, 'Ton', 'tint', -100, 100, { track: T_TINT }); P(b, 'Canlılık', 'vib', -100, 100, { track: T_SAT }); P(b, 'Doygunluk', 'sat', -100, 100, { track: T_SAT });
   });
   section('Eğri', pCurve); section('Renk karıştırıcı', pMix); section('Renk derecelendirme', pGrade);
@@ -255,10 +299,10 @@ function pCurve(b) {
 }
 function drawCurve() {
   if (!curveEl?.clientWidth) return; const [g, w, h] = ctx(curveEl), pts = E().curve[curveCh], col = { m: '#f5f5f5', r: '#ff7b7b', g: '#7fdc8b', b: '#8fb0ff' }[curveCh];
-  if (lastHist) area(g, lastHist[{ m: 3, r: 0, g: 1, b: 2 }[curveCh]], w, h, '#3c3c3c');
-  g.strokeStyle = '#555'; g.lineWidth = 1; g.beginPath(); for (let i = 1; i < 4; i++) { g.moveTo(w * i / 4, 0); g.lineTo(w * i / 4, h); g.moveTo(0, h * i / 4); g.lineTo(w, h * i / 4); } g.moveTo(0, h); g.lineTo(w, 0); g.stroke();
+  if (lastHist) area(g, lastHist[{ m: 3, r: 0, g: 1, b: 2 }[curveCh]], w, h, '#14473f');
+  g.strokeStyle = '#2c6b60'; g.lineWidth = 1; g.beginPath(); for (let i = 1; i < 4; i++) { g.moveTo(w * i / 4, 0); g.lineTo(w * i / 4, h); g.moveTo(0, h * i / 4); g.lineTo(w, h * i / 4); } g.moveTo(0, h); g.lineTo(w, 0); g.stroke();
   const f = curveFn(pts); g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); for (let x = 0; x <= w; x += 2) g.lineTo(x, h - f(x / w) * h); g.stroke();
-  for (const [i, p] of pts.entries()) { g.beginPath(); g.arc(p[0] * w, h - p[1] * h, 5, 0, 7); g.fillStyle = i === curveHot ? '#ffd21f' : col; g.fill(); g.strokeStyle = '#1f1f1f'; g.stroke(); }
+  for (const [i, p] of pts.entries()) { g.beginPath(); g.arc(p[0] * w, h - p[1] * h, 5, 0, 7); g.fillStyle = i === curveHot ? '#ff5c9e' : col; g.fill(); g.strokeStyle = '#04211f'; g.stroke(); }
 }
 const COL = [['Kırmızı', '#d9534f'], ['Turuncu', '#e0893a'], ['Sarı', '#d9c53a'], ['Yeşil', '#58a84e'], ['Turkuaz', '#3fb3ad'], ['Mavi', '#4a7fd6'], ['Mor', '#8d62cf'], ['Macenta', '#cc55a5']]; let mixK = 's';
 function pMix(b) {
@@ -353,9 +397,17 @@ function pHist() { panel.append(el('h3', { textContent: 'Adımlar' }), el('div',
 function drawOverlay() {
   const [g] = ctx(ov); if (!cur || !src) return;
   const line = (f, dash) => { for (const [c, w] of [['#000a', 3.5], ['#fff', 1.5]]) { g.beginPath(); g.setLineDash(dash || []); f(); g.strokeStyle = c; g.lineWidth = w; g.stroke(); } g.setLineDash([]); };
-  const dot = (x, y, on) => { g.beginPath(); g.arc(x, y, 6, 0, 7); g.fillStyle = on ? '#ffd21f' : '#fff'; g.fill(); g.strokeStyle = '#000'; g.lineWidth = 1.5; g.stroke(); };
+  const dot = (x, y, on) => { g.beginPath(); g.arc(x, y, 6, 0, 7); g.fillStyle = on ? '#8dffcf' : '#fff'; g.fill(); g.strokeStyle = '#000'; g.lineWidth = 1.5; g.stroke(); };
   const poly = p => p.forEach((q, i) => i ? g.lineTo(...q) : g.moveTo(...q)); const r = rect(), long = Math.max(src.w, src.h);
   const ring = (u, v, rad) => { const [x, y] = toScr(u, v), [a, b] = toScr(u + rad * long / src.w * .5, v); return [x, y, Math.hypot(a - x, b - y) * 2]; };
+  if (warn && tool === 'edit') {
+    const [a, b, c, d] = warn.box, x = Math.max(8, r.x + a * r.w - 6), y = Math.max(A.y, r.y + b * r.h - 6), X = Math.min(W - 8, r.x + (a + c) * r.w + 6), Y = Math.min(H - 8, r.y + (b + d) * r.h + 6), k = Math.min(20, (X - x) / 3, (Y - y) / 3);
+    if (X - x > 6 && Y - y > 6) {
+      g.strokeStyle = '#ff5c9e'; g.lineWidth = 3; g.beginPath(); for (const [u, v, i, j] of [[x, y, 1, 1], [X, y, -1, 1], [x, Y, 1, -1], [X, Y, -1, -1]]) { g.moveTo(u + i * k, v); g.lineTo(u, v); g.lineTo(u, v + j * k); } g.stroke();
+      const t = `${warn.kind === 'hi' ? 'Işık patlıyor' : 'Gölge kapanıyor'}: ${pct(warn.share)}`; g.font = '600 15px Saira,Arial'; const tw = g.measureText(t).width + 18, tx = clamp(x, A.x, Math.max(A.x, A.x + A.w - tw)), ty = y - 34 > A.y ? y - 34 : Math.min(Y + 8, A.y + A.h - 28);
+      g.fillStyle = '#ff5c9e'; g.fillRect(tx, ty, tw, 26); g.fillStyle = '#04211f'; g.fillText(t, tx + 9, ty + 18);
+    }
+  }
   if (tool === 'crop') {
     const c = E().crop, x = r.x + c.x * r.w, y = r.y + c.y * r.h, w = c.w * r.w, h = c.h * r.h;
     g.fillStyle = '#000a'; g.beginPath(); g.rect(r.x, r.y, r.w, r.h); g.rect(x, y, w, h); g.fill('evenodd');
@@ -449,7 +501,7 @@ function xnote() { const n = targets().length, m = cur && src && mapper(E(), src
   if (cs !== 'srgb' && targets().some(p => !p.raw)) t.push('RAW olmayan fotoğrafların rengi sRGB sınırında kalır.');
   $('#xnote').textContent = t.join(' '); }
 async function exportAll() {
-  const list = targets(), fmt = $('#xfmt').value, L = +$('#xsize').value, q = clamp(+$('#xq').value || 92, 1, 100) / 100, suf = $('#xsuf').value, exif = $('#xexif').checked, cs = $('#xcs').value, ext = { jpeg: 'jpg', tiff: 'tif' }[fmt] || fmt, files = [], go = $('#xgo'); go.disabled = true; for (const i of ['xfmt', 'xcs', 'xq', 'xsize', 'xsuf']) store.set(i, $('#' + i).value);
+  const list = targets(), fmt = $('#xfmt').value, L = +$('#xsize').value, q = clamp(+$('#xq').value || 92, 1, 100) / 100, suf = $('#xsuf').value, exif = $('#xexif').checked, cs = $('#xcs').value, ext = { jpeg: 'jpg', tiff: 'tif' }[fmt] || fmt, files = [], go = $('#xgo'); go.disabled = true; hush(); mood(); for (const i of ['xfmt', 'xcs', 'xq', 'xsize', 'xsuf']) store.set(i, $('#' + i).value);
   try {
     for (const [i, p] of list.entries()) {
       $('#xnote').textContent = `Hazırlanıyor: ${i + 1} / ${list.length}`; await new Promise(r => setTimeout(r, 30));
@@ -466,9 +518,9 @@ async function exportAll() {
       }
       let name = p.name.replace(/\.[^.]+$/, '') + suf, n = 1, base = name; while (files.some(f => f.name === name + '.' + ext)) name = base + '_' + ++n; files.push({ name: name + '.' + ext, blob: b });
     }
-    await (files.length > 1 ? save('karanlik-oda.zip', await zip(files)) : save(files[0].name, files[0].blob)); $('#dlgx').close(); toast(files.length > 1 ? files.length + ' fotoğraf dışa aktarıldı.' : 'Fotoğraf dışa aktarıldı.');
+    await (files.length > 1 ? save('karanlik-oda.zip', await zip(files)) : save(files[0].name, files[0].blob)); $('#dlgx').close(); clearTimeout(doneT); doneT = setTimeout(() => { doneT = 0; mood(); }, 5000); toast(files.length > 1 ? files.length + ' fotoğraf dışa aktarıldı.' : 'Fotoğraf dışa aktarıldı.');
   } catch (e) { xnote(); toast(e.code === 'declined' ? 'Kaydetme iptal edildi.' : e.code ? 'Dosya kaydedilemedi. Sayfayı bilgisayardaki tarayıcıda açıp yeniden deneyin.' : e.message); $('#dlgx').close(); }
-  go.disabled = false; touch();
+  go.disabled = false; mood(); touch(); look2();
 }
 
 /* ---------- komutlar ---------- */
@@ -480,13 +532,13 @@ const step = d => { const p = photos[photos.indexOf(cur) + d]; if (p) { sel = ne
 const askExport = () => { if (cur) { xnote(); $('#dlgx').showModal(); } };
 const pickFiles = () => $('#file').click();
 $('#undo').innerHTML = icon(I.undo); $('#redo').innerHTML = icon(I.redo);
-for (const [id, f] of Object.entries({ add: pickFiles, add2: pickFiles, undo: () => go(cur.hi - 1), redo: () => go(cur.hi + 1), copy, paste, export: askExport, xgo: exportAll, cmp: toggleSplit, clip: toggleClip, zfit: fit, zin: () => zoomAt(rect().z * 1.4, W / 2, H / 2), zout: () => zoomAt(rect().z / 1.4, W / 2, H / 2), keys: () => $('#dlgk').showModal(), reset: () => { cur.edit = zero(cur); maskId = spotId = null; touch(); commit('Tümü sıfırlandı'); build(); } })) $('#' + id).onclick = f;
+for (const [id, f] of Object.entries({ add: pickFiles, add2: pickFiles, undo: () => go(cur.hi - 1), redo: () => go(cur.hi + 1), copy, paste, export: askExport, xgo: exportAll, cmp: toggleSplit, clip: toggleClip, zfit: fit, zin: () => zoomAt(rect().z * 1.4, W / 2, H / 2), zout: () => zoomAt(rect().z / 1.4, W / 2, H / 2), keys: () => $('#dlgk').showModal(), full: toggleFull, desk: toggleDesk, dauto: () => cur && src && auto(), dwb: () => cur && src && pickGray(), dzero: () => { if (cur && src) { E()[dial.key()] = 0; touch(); refresh(); commit('Ayar sıfırlandı'); } }, reset: () => { cur.edit = zero(cur); maskId = spotId = null; touch(); commit('Tümü sıfırlandı'); build(); } })) $('#' + id).onclick = f;
 $('#file').onchange = e => { add(e.target.files); e.target.value = ''; }; for (const [k, s] of Object.entries(SPACES)) if (s.icc) $('#xcs').append(el('option', { value: k, textContent: s.name + { srgb: ' (web, telefon)', p3: ' (Apple ekranlar)', adobe: ' (baskı)', prophoto: ' (arşiv)' }[k] }));
 for (const i of ['xfmt', 'xcs', 'xq', 'xsize', 'xsuf']) $('#' + i).value = store.get(i, $('#' + i).value);
 $('#xfmt').onchange = $('#xsize').onchange = $('#xcs').onchange = xnote;
 $('#bg').value = store.get('bg', '119'); $('#bg').onchange = e => { store.set('bg', e.target.value); schedule(); };
 for (const [k, t, s] of TOOLS) { const b = attr(el('button', { title: `${t} (${s})`, onclick: () => setTool(k) }), { 'aria-pressed': k === tool }); b.innerHTML = icon(I[k]) + `<span>${t}</span>`; $('#rail').append(b); }
-for (const [k, d] of [['E, R, Q, M, P, H', 'Araçlar arasında geç'], ['\\ (basılı tut)', 'Önceki hâli göster'], ['F', 'Sığdır ya da %100'], ['Tekerlek, boşluk', 'Yakınlaştır, kaydır'], ['J', 'Kırpılan tonları göster'], ['1–5, 0', 'Yıldız ver, kaldır'], ['← →', 'Önceki, sonraki fotoğraf'], ['[ ]', 'Fırça boyutu'], ['Alt', 'Fırçayı geçici silgi yap'], ['Delete', 'Seçili rötuşu, maskeyi ya da fotoğrafı sil'], ['Ctrl+Z, Ctrl+Shift+Z', 'Geri al, yinele'], ['Ctrl+C, Ctrl+V', 'Ayarları kopyala, yapıştır'], ['Ctrl+E', 'Dışa aktar'], ['Ctrl ya da Shift + tık', 'Film şeridinde çoklu seçim']]) $('#klist').append(el('dt', { textContent: k }), el('dd', { textContent: d }));
+for (const [k, d] of [['E, R, Q, M, P, H', 'Araçlar arasında geç'], ['\\ (basılı tut)', 'Önceki hâli göster'], ['A', 'Kadran ile bütün ayarlar arasında geç'], [', .', 'Kadranda önceki, sonraki ayar'], ['G', 'Düz zemin'], ['F', 'Sığdır ya da %100'], ['Tekerlek, boşluk', 'Yakınlaştır, kaydır'], ['J', 'Kırpılan tonları göster'], ['1–5, 0', 'Yıldız ver, kaldır'], ['← →', 'Önceki, sonraki fotoğraf'], ['[ ]', 'Fırça boyutu'], ['Alt', 'Fırçayı geçici silgi yap'], ['Delete', 'Seçili rötuşu, maskeyi ya da fotoğrafı sil'], ['Ctrl+Z, Ctrl+Shift+Z', 'Geri al, yinele'], ['Ctrl+C, Ctrl+V', 'Ayarları kopyala, yapıştır'], ['Ctrl+E', 'Dışa aktar'], ['Ctrl ya da Shift + tık', 'Film şeridinde çoklu seçim']]) $('#klist').append(el('dt', { textContent: k }), el('dd', { textContent: d }));
 addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]') || (e.target.matches('input:not([type=range]):not([type=checkbox]),select'))) return; const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
   const run = f => { e.preventDefault(); f(); };
@@ -494,7 +546,7 @@ addEventListener('keydown', e => {
   if (c) { if (k === 'z') run(() => go(cur.hi + (e.shiftKey ? 1 : -1))); else if (k === 'y') run(() => go(cur.hi + 1)); else if (k === 'c' && !String(getSelection())) run(copy); else if (k === 'v') { if (clip) run(paste); } else if (k === 'e') run(askExport); return; }
   if (e.altKey) return; const t = TOOLS.find(x => x[2].toLowerCase() === k); if (t) return run(() => setTool(t[0]));
   if (k === ' ' && !e.target.matches('button,summary,input')) return run(() => { space = true; ov.style.cursor = 'grab'; }); if (k === '\\' && !hold) return run(() => { hold = true; touch(); });
-  if (k === 'f') run(fit); else if (k === 'j') run(toggleClip); else if (/^[0-5]$/.test(k)) run(() => { if (+k !== cur.rating) { cur.rating = +k; persist(cur); film(); } });
+  if (k === 'f') run(fit); else if (k === 'a') run(toggleFull); else if (k === 'g') run(toggleDesk); else if ((k === ',' || k === '.') && dialOn()) run(() => dial.next(k === ',' ? -1 : 1)); else if (k === 'j') run(toggleClip); else if (/^[0-5]$/.test(k)) run(() => { if (+k !== cur.rating) { cur.rating = +k; persist(cur); film(); } });
   else if ((k === 'arrowleft' || k === 'arrowright') && !e.target.matches('input')) run(() => step(k === 'arrowleft' ? -1 : 1));
   else if (k === '[' || k === ']') run(() => { const o = tool === 'heal' ? heal : brush; o.r = clamp(+(o.r * (k === '[' ? .85 : 1.18)).toFixed(1), .3, tool === 'heal' ? 12 : 30); refresh(); drawOverlay(); });
   else if (k === 'delete' || k === 'backspace') run(() => { if (tool === 'heal') delSpot(); else if (tool === 'mask') { if (maskId) delMask(maskId); } else if (k === 'delete') remove(sel.size > 1 ? sel : new Set([cur.id])); });
@@ -504,7 +556,7 @@ addEventListener('keyup', e => { if (e.key === ' ') space = false; if (e.key ===
 let dd = 0; addEventListener('dragenter', e => { e.preventDefault(); dd++; stage.classList.add('drop'); }); addEventListener('dragleave', () => { if (--dd <= 0) { dd = 0; stage.classList.remove('drop'); } }); addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); dd = 0; stage.classList.remove('drop'); if (e.dataTransfer.files.length) add(e.dataTransfer.files); });
 addEventListener('paste', e => { if (e.clipboardData?.files.length) add(e.clipboardData.files); });
-const sizeObs = new ResizeObserver(() => { W = stage.clientWidth; H = stage.clientHeight; dpr = Math.min(3, devicePixelRatio || 1); const c = $('#gl'); c.width = Math.max(1, Math.round(W * dpr)); c.height = Math.max(1, Math.round(H * dpr)); if (cur) touch(); else schedule(); });
+const sizeObs = new ResizeObserver(() => { layout(); dpr = Math.min(3, devicePixelRatio || 1); const c = $('#gl'); c.width = Math.max(1, Math.round(W * dpr)); c.height = Math.max(1, Math.round(H * dpr)); if (cur) touch(); else schedule(); });
 
 /* ---------- açılış ---------- */
 const SAMPLES = [
@@ -515,7 +567,7 @@ async function boot() {
   try { eng = new Engine($('#gl')); } catch (e) { console.error(e); $('#empty').hidden = false; $('#empty h2').textContent = 'WebGL 2 açılamadı'; $('#empty p').textContent = 'Bu düzenleyici ekran kartını kullanır. Tarayıcı ayarlarından donanım hızlandırmayı açın ya da güncel Chrome, Edge, Firefox veya Safari deneyin.'; $('#add2').hidden = true; $('#add').disabled = true; marks(); return; }
   $('#gl').addEventListener('webglcontextlost', e => { e.preventDefault(); busy('Ekran kartı yeniden başlatılıyor…'); });
   $('#gl').addEventListener('webglcontextrestored', () => { eng.init(); eng.max = Math.min(eng.max, 4096); src = tiny = null; if (cur) select(cur.id); });
-  sizeObs.observe(stage); marks();
+  sizeObs.observe(stage); marks(); press('#desk', desk); showObi(obiOn); document.fonts?.ready.then(() => { layout(); if (cur) touch(); });
   const old = await db.all().catch(() => []);
   if (old.length) {
     old.sort((a, b) => a.order - b.order); busy('Fotoğrafların açılıyor…');
@@ -524,9 +576,10 @@ async function boot() {
   } else if (!store.get('seen', 0)) {
     busy('Örnek kareler hazırlanıyor…'); await new Promise(r => setTimeout(r, 30));
     for (const [i, [name, v]] of SAMPLES.entries()) { const c = eng.sample(i, 1800, 1200), p = make({ name, sample: true, order: i, blob: await toBlob(c, 'image/jpeg', .95) }); p.small = shrink(c, 512); if (Object.keys(v).length) { p.edit = withLook(p.edit, v); p.hist.push({ label: 'Örnek düzenleme', s: JSON.stringify(p.edit) }); p.hi = 1; } thumb(p); photos.push(p); persist(p); }
-    store.set('seen', 1); split = .5; press('#cmp', true);
+    store.set('seen', 1);
   }
   busy(); if (!photos.length) return none();
   const id = store.get('cur'), p = photos.find(x => x.id === id) || photos[0]; sel = new Set([p.id]); await select(p.id);
+  if (!store.get('obihi', 0)) { store.set('obihi', 1); clearTimeout(lookT); speak('Merhaba, ben Obi. Kadranı çevir, ışığa ben de bakarım.', ['Tamam', look2]); }
 }
 boot();
