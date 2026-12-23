@@ -22,7 +22,8 @@
 </section>
 <header>
   <h1>Karanlık Oda</h1>
-  <button id="add" class="main">Fotoğraf ekle</button>
+  <button id="shots" class="ph" title="Fotoğraflar" hidden><img alt=""><b></b></button>
+  <button id="add" class="main" aria-label="Fotoğraf ekle"><span>Fotoğraf ekle</span></button>
   <input id="file" type="file" multiple hidden accept="image/*,.cr2,.cr3,.nef,.nrw,.arw,.sr2,.dng,.raf,.orf,.rw2,.pef,.srw">
   <div class="grp"><button id="undo" class="ic" title="Geri al (Ctrl+Z)"></button><button id="redo" class="ic" title="Yinele (Ctrl+Shift+Z)"></button></div>
   <div id="bar">
@@ -33,11 +34,13 @@
     <select id="bg" aria-label="Zemin rengi" title="Zemin rengi"><option value="119">Orta gri</option><option value="28">Siyah</option><option value="245">Beyaz</option></select>
   </div>
   <span class="gap"></span>
+  <button id="half" class="ic ph" aria-pressed="false" title="Önce / sonra" aria-label="Önce / sonra"></button><button id="bare" class="ic ph" aria-pressed="false" title="Yalnız fotoğraf" aria-label="Yalnız fotoğraf"></button><button id="dots" class="ic ph" title="Histogram ve görünüm" aria-label="Histogram ve görünüm"></button>
   <div class="grp wide"><button id="copy" title="Ayarları kopyala (Ctrl+C)">Kopyala</button><button id="paste" title="Ayarları yapıştır (Ctrl+V)">Yapıştır</button><button id="reset" title="Bütün ayarları sıfırla">Sıfırla</button></div>
   <button id="keys" class="ic" title="Yardım ve kısayollar (?)">?</button>
-  <button id="export" class="main hot">Dışa aktar</button>
+  <button id="export" class="main hot" aria-label="Dışa aktar"><span>Dışa aktar</span></button>
 </header>
 <main>
+  <div id="more"></div>
   <section id="film" aria-label="Film şeridi"></section>
   <aside>
     <div id="top">
@@ -52,9 +55,11 @@
     <canvas role="slider" tabindex="0"></canvas>
     <div class="fan" role="group" aria-label="Ayar seç"></div>
     <input type="text" inputmode="text" autocomplete="off">
-    <div class="acts"><button id="dauto">Otomatik</button><button id="dwb" aria-pressed="false">Griyi seç</button><button id="dzero">Sıfırla</button></div>
+    <button class="zero" title="Bu ayarı sıfırla" aria-label="Bu ayarı sıfırla" hidden>0</button>
+    <p class="hint"></p>
+    <div id="chips" role="group" aria-label="Seçenekler"></div>
   </section>
-  <button id="full" aria-pressed="false" title="Kadran ile bütün ayarlar arasında geç (A)">Tüm ayarlar</button>
+  <button id="full"><span>Tüm ayarlar</span></button>
   <nav id="rail" aria-label="Araçlar"></nav>
   <div id="obi"><div id="say" role="status" hidden></div><button id="obib" title="Obi" aria-label="Obi, yardımcı"></button></div>
 </main>

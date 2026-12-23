@@ -13,6 +13,7 @@ const icon = d => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d
 const I = {
   edit: 'M4 7h9m4 0h3M4 17h3m4 0h9M15 4.8v4.4M9 14.8v4.4', crop: 'M7 3v14h14M3 7h14v14', heal: 'M8.5 15.5l7-7M5.6 18.4a4 4 0 010-5.7l7.1-7.1a4 4 0 015.7 5.7l-7.1 7.1a4 4 0 01-5.7 0z',
   mask: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 4v16M12 8h6M12 12h8M12 16h6', looks: 'M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z', hist: 'M4 12a8 8 0 108-8 8 8 0 00-6.5 3.4M5 3.5v4h4M12 8v4.5l3 2',
+  fx: 'M12 4v16M9 7L4 17h5zM15 7l5 10h-5z', fy: 'M4 12h16M7 9L17 4v5zM7 15l10 5v-5z', half: 'M4 5h16v14H4zM12 5v14M12 9h8M12 13h8', eye: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', dots: 'M5 12h.01M12 12h.01M19 12h.01', list: 'M4 7h16M4 12h16M4 17h16M9 5v4M15 10v4M8 15v4',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3', redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3',
 };
 const TOOLS = [['edit', 'Düzenle', 'E'], ['crop', 'Kırp', 'R'], ['heal', 'Rötuş', 'Q'], ['mask', 'Maske', 'M'], ['looks', 'Görünüm', 'P'], ['hist', 'Geçmiş', 'H']];
@@ -33,17 +34,25 @@ const busy = m => { $('#busy').hidden = !m; $('#busy').textContent = m || ''; mo
 const full = () => tool === 'crop';
 let mapKey = '', mapVal; const map = () => { const e = E(), k = JSON.stringify([src.id, pick(e, geom()), full()]); return k === mapKey ? mapVal : (mapKey = k, mapVal = mapper(e, src.w, src.h, full())); };
 /* Yerleşim: kadran açıkken fotoğraf bütün ekranı kaplar (sinema); panel açıkken ya da "Düz zemin" seçiliyken boş alana bütünüyle sığar. */
-let pro = store.get('pro', false), desk = store.get('desk', false), A = { x: 0, y: 0, w: 1, h: 1 };
-const dialOn = () => tool === 'edit' && !pro, phone = () => innerWidth <= 860;
+let pro = store.get('pro2', false), desk = store.get('desk', false), A = { x: 0, y: 0, w: 1, h: 1 }, docked = null;
+const dialOn = () => !pro, phone = () => innerWidth <= 860 || innerHeight <= 480, flag = (k, v) => document.body.classList.toggle(k, v);
+// Telefonda histogram, görünüm düğmeleri ve kopyalama tek bir açılır kartta toplanır.
+function dock(ph) { if (ph === docked) return; docked = ph; flag('phone', ph); if (ph) $('#more').append($('#top'), $('#bar'), $('.wide')); else { $('aside').prepend($('#top')); $('header .gap').before($('#bar')); $('header .gap').after($('.wide')); flag('more', false); flag('strip', false); flag('bare', false); } }
 function layout() {
-  const b = document.body; b.classList.toggle('dialing', dialOn()); $('#full').hidden = tool !== 'edit'; $('#full').textContent = pro ? 'Kadrana dön' : 'Tüm ayarlar';
-  W = stage.clientWidth; H = stage.clientHeight; if (!W) return;
-  const ph = phone(), box = s => $(s).getBoundingClientRect();
-  if (dialOn()) { const side = 346, k = ph ? clamp(W / 630, .56, .8) : clamp(Math.min(H / 1000, (W - side - 118) / 890), .56, 1), mid = ph ? W / 2 : Math.min(W / 2, W - side - 445 * k), h = Math.round(212 * k + 46), w = Math.round(Math.min(1000 * k, W)); Object.assign($('#dial').style, { left: mid + 'px', width: w + 'px', height: h + 'px', clipPath: `circle(${500 * k}px at 50% ${500 * k}px)` }); $('#dial').style.setProperty('--k', k); dial.size(w, h, k); document.body.style.setProperty('--fb', h + 44 + 'px'); }
-  const y = (ph ? $('#film').hidden ? box('#bar').bottom : box('#film').bottom : Math.max(box('header').bottom, box('#bar').bottom)) + 12, x = ph ? 10 : $('#film').hidden ? 28 : box('#film').right + 18;
-  const r = ph ? W - 10 : box('aside').left - 20, d = dialOn() ? box('#dial').top - 10 : ph ? box('aside').top - 10 : H - 24; A = { x, y, w: Math.max(60, r - x), h: Math.max(60, d - y) };
+  dock(phone()); const ph = docked, low = ph && innerHeight <= 480; flag('low', low); flag('dialing', dialOn()); $('#full').title = pro ? 'Kadrana dön (A)' : 'Tüm ayarlar (A)'; $('#full span').textContent = pro ? 'Kadrana dön' : 'Tüm ayarlar';
+  W = stage.clientWidth; H = stage.clientHeight; if (!W) return; const box = s => $(s).getBoundingClientRect(), css = (k, v) => document.body.style.setProperty(k, v), bare = ph && document.body.classList.contains('bare');
+  if (dialOn()) {
+    const side = low ? 60 : ph ? 0 : 346, rail = ph && !low ? 48 : 0; let k = low ? .42 : ph ? clamp(W / 780, .46, .8) : clamp(Math.min(H / 1000, (W - side - 118) / 890), .56, 1); if (!ph && ['crop', 'heal', 'mask'].includes(tool)) k = Math.min(k, .62);
+    const h = Math.round(212 * k + 44), full = ph ? W - side : W, w = Math.round(Math.min(1000 * k, full)), mid = ph ? full / 2 : Math.min(W / 2, W - side - 445 * k), R = 500 * k, dx = Math.min(R, Math.max(0, full / 2 - 56));
+    Object.assign($('#dial').style, { left: mid + 'px', width: w + 'px', height: h + 'px', clipPath: `circle(${R}px at 50% ${R}px)` }); $('#dial').style.setProperty('--k', k); $('#dial').style.setProperty('--in', ph ? 0 : k < .65 ? '12%' : '5%'); dial.size(w, h, k);
+    css('--corner', rail + Math.max(4, h - (R - Math.sqrt(R * R - dx * dx)) + 3) + 'px'); css('--deck', rail + h + 'px');
+  }
+  if (bare) { A = { x: 0, y: 0, w: W, h: H }; return; }
+  if (ph) { const y = low ? 4 : box('header').bottom + 6, b = low ? H - 4 : dialOn() ? box('#dial').top - 6 : box('aside').top - 6; A = { x: 0, y, w: low && !dialOn() ? box('aside').left - 6 : low ? W - 60 : W, h: Math.max(60, b - y) }; return; }
+  const y = Math.max(box('header').bottom, box('#bar').bottom) + 12, x = $('#film').hidden ? 28 : box('#film').right + 18, d = dialOn() ? box('#dial').top - 10 : H - 24;
+  A = { x, y, w: Math.max(60, box('aside').left - 20 - x), h: Math.max(60, d - y) };
 }
-const cover = m => { if (!dialOn() || desk) return 0; const z = Math.max(W / m.w, H / m.h); return W * H / (m.w * m.h * z * z) > .6 ? z : 0; };
+const cover = m => { if (!dialOn() || desk || !['edit', 'looks', 'hist'].includes(tool)) return 0; const z = Math.max(W / m.w, H / m.h); return W * H / (m.w * m.h * z * z) > .6 ? z : 0; };
 const fitZ = m => cover(m) || Math.min(A.w / m.w, A.h / m.h, 6);
 function rect() { const m = map(), f = view.fit || full(), z = f ? fitZ(m) : view.z, w = m.w * z, h = m.h * z; return f && !cover(m) ? { x: A.x + (A.w - w) / 2, y: A.y + (A.h - h) / 2, w, h, z } : { x: (W - w) / 2 + (f ? 0 : view.px), y: (H - h) / 2 + (f ? 0 : view.py), w, h, z }; }
 const toImg = (x, y) => { const r = rect(); return [(x - r.x) / r.w, (y - r.y) / r.h]; };
@@ -127,7 +136,8 @@ function marks() { const has = !!cur; $('#undo').disabled = !has || cur.hi < 1; 
 
 /* ---------- fotoğraflar ---------- */
 function small(p, edit, n, s) { const m = mapper(edit, s.w, s.h), k = Math.min(1, n / Math.max(m.w, m.h)); return eng.toCanvas(eng.render(s, edit, { w: Math.max(1, Math.round(m.w * k)), h: Math.max(1, Math.round(m.h * k)), set: 'thumb' })).toDataURL('image/jpeg', .85); }
-function thumb(p) { if (eng.gl.isContextLost() || !p.small) return; const s = little(p); p.thumb = small(p, p.edit, 210, s); eng.freeSource(s); if (p.img) p.img.src = p.thumb; }
+function shot(p) { $('#shots img').src = p.thumb || ''; $('#shots b').textContent = photos.length; }
+function thumb(p) { if (eng.gl.isContextLost() || !p.small) return; const s = little(p); p.thumb = small(p, p.edit, 210, s); eng.freeSource(s); if (p.img) p.img.src = p.thumb; if (p === cur) shot(p); }
 const little = p => p.lin ? eng.sourceLinear(p.lin, p.gain * 2 ** p.base) : eng.source(p.small, p.small.width, p.small.height);
 const zero = p => p.raw ? freshRaw() : fresh();
 const linSmall = p => { const s = little(p), c = eng.toCanvas(eng.render(s, fresh(), { w: s.w, h: s.h, set: 'thumb' })); eng.freeSource(s); return shrink(c, 512); };
@@ -175,7 +185,7 @@ async function add(files) {
       thumb(p); photos.push(p); persist(p); first ||= p; film();
     } catch (e) { bad.push(f.name + ': ' + e.message); }
   }
-  busy(); if (first) { split = null; press('#cmp', false); sel = new Set([first.id]); await select(first.id); }
+  busy(); if (first) { split = null; press('#cmp', false); press('#half', false); sel = new Set([first.id]); await select(first.id); }
   if (bad.length) toast(bad.length > 1 ? `${bad.length} dosya açılamadı. İlki: ${bad[0]}` : bad[0]);
 }
 function remove(ids) {
@@ -189,12 +199,12 @@ function none() { hush(); cur = null; eng.freeSource(src); src = null; lastHist 
 function rate(p, n) { p.rating = p.rating === n ? 0 : n; persist(p); film(); }
 function stars() { $('#rate').replaceChildren(...!cur ? [] : [1, 2, 3, 4, 5].map(k => attr(el('button', { textContent: '★', className: k <= cur.rating ? 'on' : '', title: `${k} yıldız (${k})`, onclick: () => rate(cur, k) }), { 'aria-label': k + ' yıldız', 'aria-pressed': k <= cur.rating }))); }
 function film() {
-  const f = $('#film'), left = f.scrollLeft, top = f.scrollTop, was = f.hidden; stars(); f.replaceChildren(...photos.map((p, i) => {
+  const f = $('#film'), left = f.scrollLeft, top = f.scrollTop, was = f.hidden; stars(); $('#shots').hidden = !cur; if (cur) shot(cur); f.replaceChildren(...photos.map((p, i) => {
     p.img = el('img', { src: p.thumb || '', alt: '', draggable: false });
     const b = attr(el('button', { title: p.name, onclick: e => {
       if (e.shiftKey && cur) { const a = photos.indexOf(cur); photos.slice(Math.min(a, i), Math.max(a, i) + 1).forEach(x => sel.add(x.id)); film(); info(); return; }
       if (e.ctrlKey || e.metaKey) { sel.has(p.id) && p !== cur ? sel.delete(p.id) : sel.add(p.id); film(); info(); return; }
-      sel = new Set([p.id]); if (p !== cur) select(p.id); else film(); } }, p.img), { 'aria-label': p.name, 'aria-current': p === cur });
+      sel = new Set([p.id]); flag('strip', false); if (p !== cur) select(p.id); else film(); } }, p.img), { 'aria-label': p.name, 'aria-current': p === cur });
     return el('div', { className: 'fr' + (sel.has(p.id) && sel.size > 1 ? ' sel' : '') }, b, attr(el('span', { className: 'n', textContent: '★'.repeat(p.rating) }), { 'aria-label': p.rating ? p.rating + ' yıldız' : '' }));
   })); f.scrollLeft = left; f.scrollTop = top; f.hidden = !photos.length; f.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); if (was !== f.hidden) { layout(); touch(); }
 }
@@ -212,7 +222,8 @@ function slider(p, label, min, max, get, set, o = {}) {
   refreshers.push(show); show(); p.append(row); return row;
 }
 const openS = store.get('open', { 'Işık': 1, 'Renk': 1 });
-function section(name, fill) { const b = el('div', { className: 'body' }), d = el('details', { open: !!openS[name] }, el('summary', { textContent: name }), b); d.ontoggle = () => { openS[name] = d.open ? 1 : 0; store.set('open', openS); if (d.open) drawHist(); }; panel.append(d); fill(b); }
+let sec = 'Işık';
+function section(name, fill) { if (docked && name !== sec) return; const b = el('div', { className: 'body' }), d = el('details', { open: docked || !!openS[name] }, el('summary', { textContent: name }), b); d.ontoggle = () => { if (docked) return; openS[name] = d.open ? 1 : 0; store.set('open', openS); if (d.open) drawHist(); }; panel.append(d); fill(b); }
 const btns = (p, ...list) => { const d = el('div', { className: 'btns' }); for (const [t, f, on] of list) { const b = el('button', { textContent: t, onclick: f }); if (on !== undefined) b.setAttribute('aria-pressed', on); d.append(b); } p.append(d); return d; };
 const check = (p, label, get, set) => { const c = el('input', { type: 'checkbox', onchange: () => set(c.checked) }); p.append(el('label', { className: 'ck' }, c, label)); const f = () => c.checked = get(); refreshers.push(f); f(); };
 const press = (s, v) => $(s).setAttribute('aria-pressed', v);
@@ -223,17 +234,74 @@ const P = (b, label, k, min = -100, max = 100, o) => slider(b, label, min, max, 
 function build() {
   refreshers = []; nid = 0; const top = panel.scrollTop; panel.replaceChildren(); curveEl = null;
   [...$('#rail').children].forEach((b, i) => b.setAttribute('aria-pressed', TOOLS[i][0] === tool));
-  layout(); refreshers.push(() => dial.show()); if (dialOn()) { wbMark(); dial.show(); }
+  flag('empty', !cur); if (dialOn()) deck(); layout(); refreshers.push(() => dial.show());
   if (cur && src && !dialOn()) ({ edit: pEdit, crop: pCrop, heal: pHeal, mask: pMask, looks: pLooks, hist: pHist })[tool]();
-  panel.scrollTop = top; if (lastHist) drawHist(); drawOverlay();
+  panel.scrollTop = top; panel.scrollLeft = 0; if (lastHist) drawHist(); drawOverlay();
 }
-function setTool(t) { if (t === tool) return; hush(); tool = t; pending = null; wbPick = false; view.fit ||= t === 'crop'; panel.scrollTop = 0; build(); touch(); look2(); }
+function setTool(t) { if (t === tool) return; hush(); tool = t; lookBase = null; pending = null; wbPick = false; view.fit ||= t === 'crop'; flag('more', false); flag('strip', false); panel.scrollTop = 0; build(); touch(); look2(); }
 
-/* ---------- kadran ---------- */
-const dial = createDial($('#dial'), { get: k => cur && src ? E()[k] : 0, set: (k, v) => { if (cur && src) { E()[k] = v; drag(); touch(); } }, end: n => { if (cur && src) commit(n); }, onPick: () => wbMark() });
-const wbMark = () => { $('#dwb').hidden = !['temp', 'tint'].includes(dial.key()); press('#dwb', wbPick); };
+/* ---------- kadran: her sekmenin kendi takımı ---------- */
+const dial = createDial($('#dial'), { onTurn: v => flag('turning', v) });
+const live = () => { drag(); touch(); }, ed = () => cur && src;
+const D = (k, name, o = {}) => ({ k, name, min: -100, max: 100, unit: 1, get: () => ed() ? E()[k] : 0, set: v => { if (ed()) { E()[k] = v; live(); } }, end: n => ed() && commit(n), ...o });
+const from0 = { min: 0 }, SETS = {
+  'Işık': [[D('bl', 'Siyahlar'), D('sh', 'Gölgeler'), D('con', 'Kontrast'), D('exp', 'Pozlama', { min: -5, max: 5, unit: .05 }), D('hi', 'Parlaklar'), D('wh', 'Beyazlar')], 3],
+  'Renk': [[D('temp', 'Sıcaklık'), D('tint', 'Ton'), D('vib', 'Canlılık'), D('sat', 'Doygunluk')], 0],
+  'Karışım': [null, 0],
+  'Efekt': [[D('tex', 'Doku'), D('cla', 'Netlik'), D('deh', 'Pus giderme'), D('vig', 'Kenarlar'), D('vmid', 'Orta nokta', { min: 0, def: look().vmid }), D('vfea', 'Yumuşaklık', { min: 0, def: look().vfea }), D('grain', 'Gren', from0), D('gsize', 'Gren boyu', { min: 0, def: look().gsize })], 1],
+  'Detay': [[D('sharp', 'Keskinlik', { min: 0, max: 150 }), D('srad', 'Yarıçap', { min: .5, max: 3, unit: .1, def: look().srad }), D('smask', 'Kenar maskesi', from0), D('nrl', 'Işık gürültüsü', from0), D('nrc', 'Renk gürültüsü', from0)], 0],
+  'Optik': [[D('dist', 'Bozulma'), D('pv', 'Dikey'), D('ph', 'Yatay'), D('ca', 'Renk saçağı')], 1],
+};
+let cat = 'Işık', lookBase = null, lookAt = 0;
+const chip = (t, f, on, o = {}) => { const b = el('button', { onclick: f, title: o.title || '' }); if (o.icon) { b.className = 'ic'; b.innerHTML = icon(o.icon); b.setAttribute('aria-label', t); b.title = t; } else b.textContent = t; if (o.id) b.id = o.id; if (o.act) b.classList.add('act'); if (on !== undefined) b.setAttribute('aria-pressed', !!on); return b; };
+const chips = (...list) => { const c = $('#chips'), x = c.dataset.for === tool ? c.scrollLeft : 0; c.dataset.for = tool; c.replaceChildren(...list.filter(Boolean)); c.scrollLeft = x; };
+const hintOn = t => { $('#dial .hint').textContent = t || ''; $('#dial').classList.toggle('mute', !!t); };
 const pickGray = () => { wbPick = !wbPick; build(); if (wbPick) toast('Fotoğrafta gri ya da beyaz olması gereken bir yere tıkla.'); };
-const toggleFull = () => { if (tool !== 'edit') return; pro = !pro; store.set('pro', pro); panel.scrollTop = 0; hush(); build(); touch(); look2(); };
+function deck() {
+  hintOn(''); if (!ed()) { chips(); hintOn(cur ? 'Açılıyor' : 'Başlamak için fotoğraf ekle'); return; }
+  ({ edit: dEdit, crop: dCrop, heal: dHeal, mask: dMask, looks: dLooks, hist: dHist })[tool]();
+}
+function dEdit() {
+  const [items, start] = SETS[cat], extra = { 'Işık': [chip('Otomatik', auto, undefined, { act: 1 })], 'Renk': [chip('Griyi seç', pickGray, wbPick, { act: 1 }), chip('Siyah beyaz', () => { E().bw = !E().bw; touch(); commit('Siyah beyaz'); build(); }, E().bw, { act: 1 })],
+    'Karışım': [['h', 'Ton'], ['s', 'Doygunluk'], ['l', 'Parlaklık']].map(([k, t]) => chip(t, () => { mixK = k; build(); }, mixK === k, { act: 1 })) }[cat] || [];
+  dial.use({ id: cat, start, items: items || COL.map(([name, color], i) => D('mix' + i, name, { color, get: () => ed() ? E().mix[mixK][i] : 0, set: v => { E().mix[mixK][i] = v; live(); } })) });
+  chips(...extra, ...Object.keys(SETS).map(k => chip(k, () => { cat = k; wbPick = false; build(); }, cat === k)), ...['Eğri', 'Renk derecelendirme'].map(k => chip(k === 'Eğri' ? k : 'Çemberler', () => openSection(k))));
+}
+function openSection(name) { sec = name; openS[name] = 1; toggleFull(); [...panel.querySelectorAll('summary')].find(x => x.textContent === name)?.scrollIntoView(); }
+function dCrop() {
+  dial.use({ id: 'crop', start: 1, items: [D('pv', 'Dikey'), D('ang', 'Açı', { min: -45, max: 45, unit: .1, fmt: v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toLocaleString('tr-TR', { minimumFractionDigits: 1 }) + '°' }), D('ph', 'Yatay')] });
+  chips(chip('Tamam', () => setTool('edit'), undefined, { act: 1 }), chip('Sola döndür', () => turn(3), undefined, { icon: I.undo }), chip('Sağa döndür', () => turn(1), undefined, { icon: I.redo }), chip('Yatay aynala', () => flip(0), undefined, { icon: I.fx }), chip('Dikey aynala', () => flip(1), undefined, { icon: I.fy }),
+    ...RAT.map(([t, v]) => chip(t, () => { ratio = v; applyRatio(); touch(); commit('Oran ' + t); build(); }, ratio === v)), chip('Sıfırla', cropReset));
+}
+const sizeOf = (o, name, min, max, unit, def, set) => ({ k: 'r', name, min, max, unit, def, get: () => o.r, set: v => { o.r = v; set?.(v); drawOverlay(); }, end: () => {} });
+function dHeal() {
+  dial.use({ id: 'heal', items: [{ ...sizeOf(heal, 'Boyut', .3, 12, .1, 2.5, v => { const s = E().spots.find(x => x.id === spotId); if (s) { s.r = v / 100; touch(); } }), end: () => spotId && commit('Rötuş boyutu') }] });
+  const n = E().spots.length; chips(chip('İyileştir', () => { heal.clone = false; build(); }, !heal.clone), chip('Klonla', () => { heal.clone = true; build(); }, heal.clone), spotId && chip('Seçileni sil', delSpot, undefined, { act: 1 }), n > 0 && chip(`Tümünü sil (${n})`, clearSpots, undefined, { act: 1 }), !n && el('span', { textContent: 'Fotoğrafta bir lekeye dokun' }));
+}
+function dMask() {
+  const m = mask(), list = E().masks, M = (k, name, o) => D(k, name, { get: () => mask()?.[k] ?? 0, set: v => { if (mask()) { mask()[k] = v; live(); } }, ...o });
+  if (m) dial.use({ id: 'mask-' + m.type, start: m.type === 'linear' ? 0 : m.type === 'radial' ? 1 : 2, items: [
+    ...(m.type === 'brush' ? [{ ...sizeOf(brush, 'Fırça boyu', .5, 30, .5, 6) }, { k: 'soft', name: 'Yumuşaklık', min: 0, max: 100, unit: 1, def: 60, get: () => brush.soft, set: v => { brush.soft = v; drawOverlay(); }, end: () => {} }] : m.type === 'radial' ? [M('fea', 'Yumuşaklık', { min: 0, def: 50 })] : []),
+    M('exp', 'Pozlama', { min: -4, max: 4, unit: .05 }), M('con', 'Kontrast'), M('hi', 'Parlaklar'), M('sh', 'Gölgeler'), M('temp', 'Sıcaklık'), M('tint', 'Ton'), M('sat', 'Doygunluk'), M('tex', 'Doku'), M('cla', 'Netlik'), M('deh', 'Pus giderme'), M('lo', 'En koyu', from0), M('hi2', 'En açık', { min: 0, def: 100 })] });
+  else hintOn(pending === 'linear' ? 'Etkinin başlayacağı yerden biteceği yere sürükle' : pending ? 'Merkezden dışa doğru sürükle' : list.length ? 'Bir maske seç ya da yenisini ekle' : 'Ayarı yalnız seçtiğin alana uygula');
+  chips(...(m?.type === 'brush' ? [chip('Boya', () => { brush.erase = false; build(); }, !brush.erase, { act: 1 }), chip('Silgi', () => { brush.erase = true; build(); }, brush.erase, { act: 1 })] : []),
+    ...(m ? [chip('Göster', () => { maskShow = !maskShow; touch(); build(); }, maskShow, { act: 1, title: 'Maskeyi kırmızı göster' }), chip('Ters', () => { m.inv = !m.inv; touch(); commit('Maske ters'); build(); }, m.inv, { act: 1, title: 'Maskeyi tersine çevir' }), chip('Maskeyi sil', () => delMask(m.id), undefined, { act: 1 })] : []),
+    ...list.map((k, i) => chip(`${i + 1} ${{ brush: 'Fırça', linear: 'Doğrusal', radial: 'Radyal' }[k.type]}`, () => { maskId = maskId === k.id ? null : k.id; pending = null; build(); touch(); }, k.id === maskId)),
+    ...[['brush', '+ Fırça'], ['linear', '+ Doğrusal'], ['radial', '+ Radyal']].map(([k, t]) => chip(t, () => addMask(k), pending === k || undefined)));
+}
+function dLooks() {
+  if (!lookBase || lookBase.p !== cur) { lookBase = { p: cur, e: clone(E()) }; lookAt = 0; }
+  const mine = store.get('looks', []), all = [{ name: 'Şu anki' }, ...PRESETS, ...mine], B = lookBase, b = { ...B.e, masks: [] }, own = lookAt > PRESETS.length;
+  const at = i => i ? withLook(B.e, all[i].v) : clone(B.e); B.img ||= [];
+  dial.use({ id: 'looks' + cur.id, wheel: true, thumbs: true, name: 'Görünüm', start: lookAt, items: all.map((p, i) => ({ name: p.name, img: B.img[i] })), text: i => all[i].name, go: i => { lookAt = i; cur.edit = at(i); live(); }, end: () => { commit(lookAt ? all[lookAt].name : 'Görünüm geri alındı'); chipsL(); } });
+  const chipsL = () => chips(chip('Görünüm olarak kaydet', () => { store.set('looks', [...mine, { name: 'Görünümüm ' + (mine.length + 1), v: pick(E(), look()) }]); lookBase = null; build(); toast('Görünüm bu tarayıcıya kaydedildi.'); }, undefined, { act: 1 }), lookAt > PRESETS.length && chip('Bu görünümü sil', () => { store.set('looks', mine.filter((_, j) => j !== lookAt - PRESETS.length - 1)); lookBase = null; build(); }, undefined, { act: 1 }));
+  chipsL(); const jobs = all.map((_, i) => i).filter(i => !B.img[i]), run = () => { if (tool !== 'looks' || lookBase !== B || pro || !tiny || !jobs.length) return; const i = jobs.shift(); B.img[i] = small(cur, i ? withLook(b, all[i].v) : b, 170, tiny); dial.img(i, B.img[i]); requestAnimationFrame(run); }; requestAnimationFrame(run);
+}
+function dHist() {
+  const n = cur.hist.length; dial.use({ id: 'hist' + cur.id, wheel: true, name: 'Adım', start: cur.hi, items: cur.hist.map(h => ({ name: h.label })), text: i => `${i + 1} / ${n}`, go: i => { cur.hi = i; cur.edit = JSON.parse(cur.hist[i].s); if (!mask()) maskId = null; spotId = null; live(); }, end: after });
+  chips(chip('İlk hâl', () => go(0), undefined, { act: 1 }), chip('Son hâl', () => go(n - 1), undefined, { act: 1 }), el('span', { textContent: 'Kadranı çevir, adımlar arasında gez' }));
+}
+const toggleFull = () => { pro = !pro; store.set('pro2', pro); panel.scrollTop = 0; hush(); flag('bare', false); lookBase = null; build(); touch(); look2(); };
 const toggleDesk = () => { desk = !desk; store.set('desk', desk); press('#desk', desk); view.fit = true; view.px = view.py = 0; layout(); touch(); };
 
 /* ---------- Obi ---------- */
@@ -262,6 +330,7 @@ $('#obion').onchange = e => showObi(e.target.checked);
 
 /* Düzenle */
 function pEdit() {
+  if (docked) { const t = el('div', { className: 'tabs' }, ...['Işık', 'Renk', 'Eğri', 'Renk karıştırıcı', 'Renk derecelendirme', 'Efektler', 'Detay', 'Optik'].map(n => chip({ 'Renk karıştırıcı': 'Karışım', 'Renk derecelendirme': 'Çemberler' }[n] || n, () => { sec = n; build(); $('.tabs [aria-pressed=true]').scrollIntoView({ inline: 'center', block: 'nearest' }); }, sec === n))); panel.append(t); }
   section('Işık', b => {
     btns(b, ['Otomatik ayarla', auto]);
     P(b, 'Pozlama', 'exp', -5, 5, { step: .05 }); P(b, 'Kontrast', 'con'); P(b, 'Parlak alanlar', 'hi'); P(b, 'Gölgeler', 'sh'); P(b, 'Beyazlar', 'wh'); P(b, 'Siyahlar', 'bl');
@@ -331,12 +400,13 @@ const kRatio = () => { if (!ratio) return 0; const m = map(); return (ratio < 0 
 function applyRatio() { const k = kRatio(); if (!k) return; const c = E().crop, cx = c.x + c.w / 2, cy = c.y + c.h / 2, w = Math.min(1, k), h = w / k; E().crop = { w, h, x: clamp(cx - w / 2, 0, 1 - w), y: clamp(cy - h / 2, 0, 1 - h) }; }
 function turn(n) { const e = E(); for (let i = 0; i < n; i++) { const c = e.crop; e.crop = { x: 1 - c.y - c.h, y: c.x, w: c.h, h: c.w }; e.rot = (e.rot + 1) % 4; [e.fx, e.fy] = [e.fy, e.fx]; [e.pv, e.ph] = [e.ph, -e.pv]; } if (ratio) applyRatio(); touch(); commit('Döndür'); drawOverlay(); }
 function flip(ax) { const e = E(), c = e.crop; e.ang = -e.ang; if (ax) { e.fy = !e.fy; c.y = 1 - c.y - c.h; e.pv = -e.pv; } else { e.fx = !e.fx; c.x = 1 - c.x - c.w; e.ph = -e.ph; } touch(); commit('Aynala'); refresh(); }
+function cropReset() { Object.assign(E(), { crop: geom().crop, ang: 0, rot: 0, fx: false, fy: false }); ratio = 0; touch(); commit('Kırpma sıfırlandı'); build(); }
 function pCrop() {
   panel.append(el('h3', { textContent: 'Oran' })); btns(panel, ...RAT.map(([t, v]) => [t, () => { ratio = v; applyRatio(); touch(); commit('Oran ' + t); build(); }, ratio === v]));
   panel.append(el('h3', { textContent: 'Yön' })); P(panel, 'Açı', 'ang', -45, 45, { step: .1, def: 0 });
   btns(panel, ['90° sola', () => turn(3)], ['90° sağa', () => turn(1)], ['Yatay aynala', () => flip(0)], ['Dikey aynala', () => flip(1)]);
   panel.append(el('p', { className: 'hint', textContent: 'Köşeleri çek, çerçeveyi içinden tutup taşı. Kırpma geri alınabilir; özgün kare değişmez.' }));
-  btns(panel, ['Kırpmayı sıfırla', () => { Object.assign(E(), { crop: geom().crop, ang: 0, rot: 0, fx: false, fy: false }); ratio = 0; touch(); commit('Kırpma sıfırlandı'); build(); }], ['Tamam', () => setTool('edit')]);
+  btns(panel, ['Kırpmayı sıfırla', cropReset], ['Tamam', () => setTool('edit')]);
 }
 
 /* Rötuş */
@@ -344,8 +414,9 @@ function pHeal() {
   btns(panel, ['İyileştir', () => { heal.clone = false; build(); }, !heal.clone], ['Klonla', () => { heal.clone = true; build(); }, heal.clone]);
   slider(panel, 'Boyut', .3, 12, () => heal.r, v => { heal.r = v; const s = E().spots.find(x => x.id === spotId); if (s) { s.r = v / 100; touch(); } }, { step: .1, def: 2.5, local: true }).lastChild.previousSibling.addEventListener('change', () => spotId && commit('Rötuş boyutu'));
   panel.append(el('p', { className: 'hint', textContent: 'Lekeye tıkla. Kesik çizgili daire kaynağı gösterir; sürükleyerek başka yerden al. Seçili noktayı Delete ile sil.' }));
-  if (E().spots.length) btns(panel, ['Seçileni sil', delSpot], [`Tümünü sil (${E().spots.length})`, () => { E().spots = []; spotId = null; touch(); commit('Rötuşlar silindi'); build(); }]);
+  if (E().spots.length) btns(panel, ['Seçileni sil', delSpot], [`Tümünü sil (${E().spots.length})`, clearSpots]);
 }
+function clearSpots() { E().spots = []; spotId = null; touch(); commit('Rötuşlar silindi'); build(); }
 function delSpot() { if (!spotId) return; E().spots = E().spots.filter(s => s.id !== spotId); spotId = null; touch(); commit('Rötuş silindi'); build(); }
 // Çevresi en çok benzeyen ve en az dokulu komşu bölgeyi kaynak seçer.
 function findSource(x, y, r) {
@@ -360,10 +431,11 @@ function findSource(x, y, r) {
 
 /* Maske */
 const MN = { brush: 'Fırça', linear: 'Doğrusal geçiş', radial: 'Radyal geçiş' };
+function addMask(k) { const e = E(); if (e.masks.length >= 8) return toast('En çok 8 maske eklenebilir.'); if (k === 'brush') { const n = newMask('brush'); n.exp = .5; e.masks.push(n); maskId = n.id; brush.erase = false; commit('Fırça maskesi'); } else { pending = k; maskId = null; } build(); touch(); }
 function pMask() {
-  const e = E(), m = mask(), fullUp = e.masks.length >= 8;
+  const e = E(), m = mask();
   panel.append(el('h3', { textContent: 'Yeni maske' }));
-  btns(panel, ...Object.entries(MN).map(([k, t]) => [t, () => { if (fullUp) return toast('En çok 8 maske eklenebilir.'); if (k === 'brush') { const n = newMask('brush'); n.exp = .5; e.masks.push(n); maskId = n.id; brush.erase = false; commit('Fırça maskesi'); } else { pending = k; maskId = null; } build(); touch(); }, pending === k]));
+  btns(panel, ...Object.entries(MN).map(([k, t]) => [t, () => addMask(k), pending === k]));
   if (pending) panel.append(el('p', { className: 'hint', textContent: pending === 'linear' ? 'Fotoğrafta etkinin başlayacağı yerden biteceği yere sürükle.' : 'Fotoğrafta merkezden dışa doğru sürükle.' }));
   else if (!e.masks.length) panel.append(el('p', { className: 'hint', textContent: 'Maske, ayarı yalnız seçtiğin alana uygular: gökyüzünü koyult, yüzü aydınlat.' }));
   if (e.masks.length) panel.append(el('div', { className: 'list' }, ...e.masks.map((k, i) => el('div', {}, attr(el('button', { className: 'g', textContent: `${i + 1}. ${MN[k.type]}`, onclick: () => { maskId = maskId === k.id ? null : k.id; pending = null; build(); touch(); } }), { 'aria-pressed': k.id === maskId }), el('button', { textContent: 'Sil', onclick: () => delMask(k.id) })))));
@@ -477,7 +549,7 @@ function start(p, e) {
 }
 const pos = e => { const r = ov.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }; let pinch = null;
 ov.onpointerdown = e => {
-  if (!cur || !src || e.button > 1) return; e.preventDefault(); document.activeElement?.blur(); ov.setPointerCapture(e.pointerId); ptr.set(e.pointerId, pos(e));
+  flag('more', false); flag('strip', false); if (!cur || !src || e.button > 1) return; e.preventDefault(); document.activeElement?.blur(); ov.setPointerCapture(e.pointerId); ptr.set(e.pointerId, pos(e));
   if (ptr.size === 2) { const q = act; act = null; if (q) { painting = false; const s = cur.hist[cur.hi].s; if (JSON.stringify(E()) !== s) { cur.edit = JSON.parse(s); touch(); } } const [a, b] = [...ptr.values()]; pinch = full() ? null : { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: rect().z, c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; return; }
   if (ptr.size === 1) act = start(pos(e), e);
 };
@@ -526,13 +598,13 @@ async function exportAll() {
 /* ---------- komutlar ---------- */
 const copy = () => { if (!cur) return; clip = pick(E(), look()); marks(); toast('Ayarlar kopyalandı. Kırpma, maske ve rötuş dahil değil.'); };
 const paste = () => { if (!clip || !cur) return; const was = cur, list = targets(); for (const p of list) { cur = p; cur.edit = { ...cur.edit, ...clone(clip) }; commit('Ayarlar yapıştırıldı'); } cur = was; marks(); touch(); build(); if (list.length > 1) toast(list.length + ' fotoğrafa uygulandı.'); };
-const toggleSplit = () => { split = split === null ? .5 : null; press('#cmp', split !== null); touch(); };
+const toggleSplit = () => { split = split === null ? .5 : null; press('#cmp', split !== null); press('#half', split !== null); touch(); };
 const toggleClip = () => { showClip = !showClip; press('#clip', showClip); schedule(); };
 const step = d => { const p = photos[photos.indexOf(cur) + d]; if (p) { sel = new Set([p.id]); select(p.id); } };
 const askExport = () => { if (cur) { xnote(); $('#dlgx').showModal(); } };
 const pickFiles = () => $('#file').click();
-$('#undo').innerHTML = icon(I.undo); $('#redo').innerHTML = icon(I.redo);
-for (const [id, f] of Object.entries({ add: pickFiles, add2: pickFiles, undo: () => go(cur.hi - 1), redo: () => go(cur.hi + 1), copy, paste, export: askExport, xgo: exportAll, cmp: toggleSplit, clip: toggleClip, zfit: fit, zin: () => zoomAt(rect().z * 1.4, W / 2, H / 2), zout: () => zoomAt(rect().z / 1.4, W / 2, H / 2), keys: () => $('#dlgk').showModal(), full: toggleFull, desk: toggleDesk, dauto: () => cur && src && auto(), dwb: () => cur && src && pickGray(), dzero: () => { if (cur && src) { E()[dial.key()] = 0; touch(); refresh(); commit('Ayar sıfırlandı'); } }, reset: () => { cur.edit = zero(cur); maskId = spotId = null; touch(); commit('Tümü sıfırlandı'); build(); } })) $('#' + id).onclick = f;
+$('#undo').innerHTML = icon(I.undo); $('#redo').innerHTML = icon(I.redo); for (const [i, k] of [['dots', 'dots'], ['bare', 'eye'], ['half', 'half']]) $('#' + i).innerHTML = icon(I[k]); $('#full').insertAdjacentHTML('afterbegin', icon(I.list));
+for (const [id, f] of Object.entries({ add: pickFiles, add2: pickFiles, undo: () => go(cur.hi - 1), redo: () => go(cur.hi + 1), copy, paste, export: askExport, xgo: exportAll, cmp: toggleSplit, clip: toggleClip, zfit: fit, zin: () => zoomAt(rect().z * 1.4, W / 2, H / 2), zout: () => zoomAt(rect().z / 1.4, W / 2, H / 2), keys: () => $('#dlgk').showModal(), full: toggleFull, desk: toggleDesk, shots: () => { flag('more', false); document.body.classList.toggle('strip'); }, dots: () => { flag('strip', false); document.body.classList.toggle('more'); drawHist(); }, bare: () => { const v = !document.body.classList.contains('bare'); flag('more', false); flag('strip', false); flag('bare', v); press('#bare', v); view.fit = true; layout(); touch(); }, half: toggleSplit, reset: () => { cur.edit = zero(cur); maskId = spotId = null; touch(); commit('Tümü sıfırlandı'); build(); } })) $('#' + id).onclick = f;
 $('#file').onchange = e => { add(e.target.files); e.target.value = ''; }; for (const [k, s] of Object.entries(SPACES)) if (s.icc) $('#xcs').append(el('option', { value: k, textContent: s.name + { srgb: ' (web, telefon)', p3: ' (Apple ekranlar)', adobe: ' (baskı)', prophoto: ' (arşiv)' }[k] }));
 for (const i of ['xfmt', 'xcs', 'xq', 'xsize', 'xsuf']) $('#' + i).value = store.get(i, $('#' + i).value);
 $('#xfmt').onchange = $('#xsize').onchange = $('#xcs').onchange = xnote;
@@ -556,7 +628,7 @@ addEventListener('keyup', e => { if (e.key === ' ') space = false; if (e.key ===
 let dd = 0; addEventListener('dragenter', e => { e.preventDefault(); dd++; stage.classList.add('drop'); }); addEventListener('dragleave', () => { if (--dd <= 0) { dd = 0; stage.classList.remove('drop'); } }); addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); dd = 0; stage.classList.remove('drop'); if (e.dataTransfer.files.length) add(e.dataTransfer.files); });
 addEventListener('paste', e => { if (e.clipboardData?.files.length) add(e.clipboardData.files); });
-const sizeObs = new ResizeObserver(() => { layout(); dpr = Math.min(3, devicePixelRatio || 1); const c = $('#gl'); c.width = Math.max(1, Math.round(W * dpr)); c.height = Math.max(1, Math.round(H * dpr)); if (cur) touch(); else schedule(); });
+const sizeObs = new ResizeObserver(() => { const was = docked; layout(); if (was !== docked && eng) build(); dpr = Math.min(3, devicePixelRatio || 1); const c = $('#gl'); c.width = Math.max(1, Math.round(W * dpr)); c.height = Math.max(1, Math.round(H * dpr)); if (cur) touch(); else schedule(); });
 
 /* ---------- açılış ---------- */
 const SAMPLES = [
