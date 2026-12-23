@@ -32,7 +32,7 @@ export function createAI(pic, raw, onStep) {
       if (sure < n * .0008) return null; const r = await fine(m, p.w, p.h, { eps: 2e-4 }); return r.cover < .0006 ? null : r;
     },
     async touch(pts) { const b = await bmp(), r = await call('touch', { bmp: b, pts, pic: id }, onStep); return fine(r.data, r.w, r.h); },
-    lum: lumAt,
+    lum: lumAt, parts: () => get('person'),
   };
   return api;
 }

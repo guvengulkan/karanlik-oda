@@ -304,3 +304,49 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;margin:0}dt{font-wei
 .mg .gn{grid-template-columns:repeat(2,minmax(0,1fr))}
 .og .mg{grid-template-columns:140px minmax(0,1fr)}.og .mg .wb{--fw:128px}.suite #deckc .og .gn{grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:4px 12px}.suite #deckc .og .gn .n{height:27px}.og .nr{gap:3px}.og .wb .n input[type=text]{width:100%;padding:0!important}.og .mg .gn+button{margin-top:8px}
 @media(max-width:1360px){.og .mg{grid-template-columns:118px minmax(0,1fr)}.og .mg .wb{--fw:104px}}
+
+/* Çalışma alanları: basit (varsayılan), renk masası, vizör. Yapay zekâ işleri üst çubukta, telefonda ilk sekmede. */
+#bar2{display:flex;gap:8px;flex-wrap:wrap}
+#aig button{display:inline-flex;align-items:center;gap:6px;border-color:var(--mint);color:var(--mint)}#aig button:disabled{border-color:var(--line);color:#6c6c6c}
+#aig #aiscene{background:var(--mint);color:#1b1b1b;font-weight:600}#aig #aiscene:hover{background:#c4ffe6}#aig #aiscene:disabled{background:#466157;color:#1b1b1b}
+#aig svg.i{width:18px;height:18px;stroke-width:1.9}
+#ws{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:2px;gap:2px}
+#ws button{border:0;background:none;min-height:28px;padding:0 10px;color:var(--dim);border-radius:3px}#ws button:hover{color:#fff;background:#333}#ws button[aria-pressed=true]{background:#595959;color:#fff}
+body:not(.phone) #full,.phone #aig,.phone #ws,.suite #dots{display:none!important}
+body.more:not(.suite):not(.phone) #more{display:grid!important;gap:10px;position:fixed;z-index:6;right:12px;top:58px;width:292px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:4px;box-shadow:0 10px 40px #0008}
+body:not(.suite):not(.phone) #more .wide{display:grid;grid-template-columns:repeat(3,1fr)}body:not(.suite):not(.phone) #more #bg{flex:1}
+#dots[aria-expanded=true]{background:#595959}
+@media(min-width:861px) and (max-width:1330px){body:not(.suite) #bar{position:static;margin:0 0 0 8px}body:not(.suite) #toast{top:66px}}
+@media(max-width:1180px){body:not(.suite):not(.phone) h1{display:none}}
+@media(max-width:1020px){body:not(.phone) #cmp span{display:none}body:not(.phone) #cmp svg{display:block}body:not(.phone) #cmp{width:38px;padding:0;display:grid;place-items:center}}
+
+/* Sonuç çubuğu */
+#aibar{position:absolute;z-index:2;transform:translateX(-50%);width:max-content;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--mint);border-radius:4px;padding:8px 8px 8px 14px;box-shadow:0 8px 30px #0007;font-size:14px}
+#aibar p{font-weight:500;line-height:1.3;max-width:52ch}#aibar small{grid-column:1/-1;color:var(--dim);font-size:12.5px;line-height:1.3;max-width:84ch}
+#aibar .acts{display:flex;align-items:center;gap:6px}#aibar .acts label{color:var(--dim)}#aibar input[type=range]{width:120px}#aibar output{width:26px;text-align:right;font-variant-numeric:tabular-nums;margin-right:6px}
+#aibar .ic{background:none;border-color:transparent;font-size:19px}
+.suite #aibar{font-size:12.5px}.suite #aibar small{font-size:11.5px}
+
+/* Basit çalışma alanı: üstte çubuk, solda kareler, sağda araçlar ve ayarlar. */
+body.simple{--panel:#1e1e1e;--side:328px;--pad:0px}
+body.simple>header{left:0;right:0;top:0;height:52px;padding:0 12px;background:var(--panel);border-bottom:1px solid #111;pointer-events:auto}
+body.simple h1{background:none;padding:0 4px;font-size:21px}
+body.simple #film{left:0;top:53px;bottom:0;width:88px;padding:12px 0 116px;background:var(--panel);align-items:center;border-right:1px solid #111}
+body.simple .fr>button{width:64px;height:64px;border-radius:5px;border:1px solid var(--line)}body.simple .fr>button[aria-current=true]{border:2px solid var(--mint)}
+body.simple #rail{right:0;top:53px;bottom:auto;width:var(--side);height:58px;background:var(--panel);border-left:1px solid #111}
+body.simple #rail button{height:58px;border:0;border-radius:0;background:none;color:var(--dim)}body.simple #rail button:hover{color:#fff}body.simple #rail button[aria-pressed=true]{color:var(--mint);background:none;box-shadow:inset 0 -2px var(--mint)}
+body.simple aside{right:0;top:111px;bottom:0;width:var(--side);gap:0;background:var(--panel);border-left:1px solid #111;border-top:1px solid var(--line);pointer-events:auto}
+body.simple aside>*{border:0;border-radius:0;background:none}
+body.simple #top{padding:12px 16px 6px}body.simple #zones,body.simple #desk{display:none}
+body.simple #panel{padding:0 16px 28px}body.simple #panel>details:first-child{border-top:1px solid var(--line)}
+body.simple #obi{left:2px;bottom:8px}body.simple #toast{top:64px}
+body.simple #stage{left:89px;right:calc(var(--side) + 1px);top:53px}body.simple.empty #stage{left:0}
+#ws #viz{display:block}
+.todesk{border-top:1px solid var(--line);padding:14px 0 0;display:grid;gap:8px;color:var(--dim)}.todesk button{justify-self:start}
+.aip{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 0 4px}.aip button{min-height:44px}
+
+/* Telefon: yapay zekâ ilk sekme; dokunma hedefleri en az 40 piksel. */
+.phone #rail,.phone.dialing #rail{grid-template-columns:repeat(7,1fr)}.phone #rail .ai svg{color:var(--mint)}
+.phone #chips button{min-height:40px;height:40px}.phone #chips .ic{width:40px}.phone header .ic,.phone #add,.phone #shots{width:40px;height:40px;min-height:40px}.phone #export{min-height:40px;height:40px}
+.phone #aibar{grid-template-columns:1fr;width:calc(100vw - 12px);padding:8px 8px 8px 12px;gap:6px}.phone #aibar .acts{flex-wrap:wrap}.phone #aibar input[type=range]{flex:1;min-width:90px}.phone #aibar small{display:none}
+.phone #more #bar2{gap:6px}

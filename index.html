@@ -18,6 +18,7 @@
   <canvas id="gl"></canvas>
   <canvas id="ov" tabindex="0" aria-label="Düzenlenen fotoğraf"></canvas>
   <div id="refi" hidden><i></i></div>
+  <div id="aibar" role="status" hidden></div>
   <div id="split" role="slider" tabindex="0" aria-label="Önce ve sonra ayırıcısı" aria-valuemin="0" aria-valuemax="100" hidden><span>Önce</span><i></i><span>Sonra</span></div>
   <div id="empty" hidden><h2>Fotoğraflarını buraya bırak</h2><p>JPEG, PNG, WebP, TIFF ya da RAW. Dosyalar bilgisayarından çıkmaz; her şey bu tarayıcıda işlenir.</p><button class="main hot" id="add2">Fotoğraf seç</button></div>
 </section>
@@ -27,16 +28,20 @@
   <button id="add" class="main" aria-label="Fotoğraf ekle"><span>Fotoğraf ekle</span></button>
   <input id="file" type="file" multiple hidden accept="image/*,.tif,.tiff,.cr2,.cr3,.nef,.nrw,.arw,.sr2,.dng,.raf,.orf,.rw2,.pef,.srw">
   <div class="grp"><button id="undo" class="ic" title="Geri al (Ctrl+Z)"></button><button id="redo" class="ic" title="Yinele (Ctrl+Shift+Z)"></button></div>
+  <div class="grp" id="aig" role="group" aria-label="Yapay zekâ"><button id="aiscene" title="Gökyüzünü, konuyu ve cildi bulur; ışığı ölçüp her bölgeyi ayrı dengeler"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3.5l1.7 4.8 4.8 1.7-4.8 1.7L10 16.5l-1.7-4.8L3.5 10l4.8-1.7zM18 14l.9 2.1L21 17l-2.1.9L18 20l-.9-2.1L15 17l2.1-.9z"/></svg><span>Sahneyi derecelendir</span></button><button id="airet" title="Ciltteki lekeleri ve düz alanlardaki tozu bulup iyileştirir, cildi hafifçe dengeler"><span>Otomatik rötuş</span></button></div>
   <div id="bar">
     <button id="cmp" aria-pressed="false" title="Önce / sonra (basılı tut: \)" aria-label="Önce / sonra"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM12 3v18M15 9h2M15 12h2M15 15h2"/></svg><span>Önce / sonra</span></button>
-    <button id="clip" aria-pressed="false" title="Kırpılan tonları göster (J)" aria-label="Kırpılan tonlar"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19l5-11 4 7 3-5 4 9zM3 4h18"/></svg><span>Kırpılan tonlar</span></button>
+  </div>
+  <div id="bar2">
     <div class="grp"><button id="zout" class="ic" title="Uzaklaştır">−</button><button id="zfit" title="Sığdır ya da %100 (F)">Sığdır</button><button id="zin" class="ic" title="Yakınlaştır">+</button></div>
+    <button id="clip" aria-pressed="false" title="Kırpılan tonları göster (J)" aria-label="Kırpılan tonlar"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19l5-11 4 7 3-5 4 9zM3 4h18"/></svg><span>Kırpılan tonlar</span></button>
     <button id="desk" aria-pressed="false" title="Fotoğrafın tamamını düz zeminde göster (G)">Düz zemin</button>
     <select id="bg" aria-label="Zemin rengi" title="Zemin rengi"><option value="119">Orta gri</option><option value="38">Koyu gri</option><option value="16">Siyah</option><option value="245">Beyaz</option></select>
   </div>
   <span class="gap"></span>
-  <button id="half" class="ic ph" aria-pressed="false" title="Önce / sonra" aria-label="Önce / sonra"></button><button id="bare" class="ic ph" aria-pressed="false" title="Yalnız fotoğraf" aria-label="Yalnız fotoğraf"></button><button id="dots" class="ic ph" title="Histogram ve görünüm" aria-label="Histogram ve görünüm"></button>
-  <button id="viz" title="Fotoğrafı tam ekran göster, ayarları kadranla yap (A)">Vizör</button>
+  <button id="half" class="ic ph" aria-pressed="false" title="Önce / sonra" aria-label="Önce / sonra"></button><button id="bare" class="ic ph" aria-pressed="false" title="Yalnız fotoğraf" aria-label="Yalnız fotoğraf"></button>
+  <div class="seg" id="ws" role="group" aria-label="Çalışma alanı"><button id="wsimple" aria-pressed="false" title="Temel ayarlar, büyük fotoğraf">Basit</button><button id="wdesk" aria-pressed="false" title="Çarklar, eğriler, düğümler, ölçüm ekranları ve LUT">Renk masası</button><button id="viz" aria-pressed="false" title="Fotoğrafı tam ekran göster, ayarları kadranla yap (A)">Vizör</button></div>
+  <button id="dots" class="ic" aria-expanded="false" title="Görünüm seçenekleri, kopyala, sıfırla" aria-label="Diğer seçenekler"></button>
   <div class="grp wide"><button id="copy" title="Ayarları kopyala (Ctrl+C)">Kopyala</button><button id="paste" title="Ayarları yapıştır (Ctrl+V)">Yapıştır</button><button id="reset" title="Bütün ayarları sıfırla">Sıfırla</button></div>
   <button id="keys" class="ic" title="Yardım ve kısayollar (?)">?</button>
   <button id="export" class="main hot" aria-label="Dışa aktar"><span>Dışa aktar</span></button>
