@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Karanlık Oda</title>
-<meta name="claude:search" content="Karanlık Oda, tarayıcıda çalışan WebGL fotoğraf düzenleyici. Fotoğrafçı JPEG ve RAW karelerini içe aktarır, RAW 16 bit işlenir; ışık, renk, eğri, renk karıştırıcı, maske, rötuş, kırpma ve hazır görünümlerle düzenler, sonra JPEG ya da geniş renk alanlı 16 bit TIFF olarak dışa aktarır. Fotoğrafı tam ekran gösteren vizör arayüzü, ayar kadranı ve ışık patlayınca haber veren yardımcı robot Obi var. Lightroom ve Photoshop benzeri photo editor, darkroom.">
+<meta name="claude:search" content="Karanlık Oda, tarayıcıda çalışan WebGL fotoğraf düzenleyici. Fotoğrafçı JPEG, TIFF ve RAW karelerini içe aktarır, 16 bit işler; ışık, renk, eğri, renk karıştırıcı, maske, rötuş, kırpma ve hazır görünümlerle düzenler, sonra JPEG ya da geniş renk alanlı 16 bit TIFF olarak dışa aktarır. Fotoğrafı tam ekran gösteren vizör arayüzü, ayar kadranı ve ışık patlayınca haber veren yardımcı robot Obi var. Lightroom ve Photoshop benzeri photo editor, darkroom.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Tarayıcıda çalışan fotoğraf düzenleyici: RAW işleme, maske, rötuş, eğriler ve 16 bit TIFF. Fotoğrafların cihazından çıkmaz.">
 <meta property="og:title" content="Karanlık Oda">
@@ -18,13 +18,13 @@
   <canvas id="gl"></canvas>
   <canvas id="ov" tabindex="0" aria-label="Düzenlenen fotoğraf"></canvas>
   <div id="split" role="slider" tabindex="0" aria-label="Önce ve sonra ayırıcısı" aria-valuemin="0" aria-valuemax="100" hidden><span>Önce</span><i></i><span>Sonra</span></div>
-  <div id="empty" hidden><h2>Fotoğraflarını buraya bırak</h2><p>JPEG, PNG, WebP ya da RAW. Dosyalar bilgisayarından çıkmaz; her şey bu tarayıcıda işlenir.</p><button class="main hot" id="add2">Fotoğraf seç</button></div>
+  <div id="empty" hidden><h2>Fotoğraflarını buraya bırak</h2><p>JPEG, PNG, WebP, TIFF ya da RAW. Dosyalar bilgisayarından çıkmaz; her şey bu tarayıcıda işlenir.</p><button class="main hot" id="add2">Fotoğraf seç</button></div>
 </section>
 <header>
   <h1>Karanlık Oda</h1>
   <button id="shots" class="ph" title="Fotoğraflar" hidden><img alt=""><b></b></button>
   <button id="add" class="main" aria-label="Fotoğraf ekle"><span>Fotoğraf ekle</span></button>
-  <input id="file" type="file" multiple hidden accept="image/*,.cr2,.cr3,.nef,.nrw,.arw,.sr2,.dng,.raf,.orf,.rw2,.pef,.srw">
+  <input id="file" type="file" multiple hidden accept="image/*,.tif,.tiff,.cr2,.cr3,.nef,.nrw,.arw,.sr2,.dng,.raf,.orf,.rw2,.pef,.srw">
   <div class="grp"><button id="undo" class="ic" title="Geri al (Ctrl+Z)"></button><button id="redo" class="ic" title="Yinele (Ctrl+Shift+Z)"></button></div>
   <div id="bar">
     <button id="cmp" aria-pressed="false" title="Basılı tut: \">Önce / sonra</button>

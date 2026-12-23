@@ -31,7 +31,7 @@ export function jpegInfo(dv, at) {
 }
 const tags = ({ make, model, t, f, iso, mm, lens, date, artist, copy }) => ({ make, model, t, f, iso, mm, lens, date, artist, copy });
 const RAW = /\.(cr2|cr3|nef|nrw|arw|srf|sr2|dng|raf|orf|rw2|pef|srw|3fr|iiq)$/i;
-export const isPhoto = f => /^image\//.test(f.type) || RAW.test(f.name) || /\.(jpe?g|png|webp|hei[cf]|avif|gif|bmp)$/i.test(f.name);
+export const isPhoto = f => /^image\//.test(f.type) || RAW.test(f.name) || /\.(jpe?g|png|webp|hei[cf]|avif|gif|bmp|tiff?)$/i.test(f.name);
 
 export const nice = x => ({ camera: [x.make && !(x.model || '').startsWith(x.make.split(' ')[0]) ? x.make : '', x.model].filter(Boolean).join(' '), lens: x.lens || '',
   shot: [x.mm && Math.round(x.mm) + ' mm', x.f && 'f/' + +x.f.toFixed(1), x.t && (x.t >= .4 ? +x.t.toFixed(1) : '1/' + Math.round(1 / x.t)) + ' sn', x.iso && 'ISO ' + x.iso].filter(Boolean).join('  ') });
@@ -48,6 +48,8 @@ export async function openFile(file) {
     const inner = best?.exif ? readTiff(dv, best.exif[0] + 10) : {};
     if (!inner.orient) rot = { 3: 2, 6: 1, 8: 3 }[x.orient] || 0;
     x = { ...inner, ...x }; return { raw: new Blob([buf]), blob, exif: nice(x), ex: tags(x), rot };
+  } else if (buf.byteLength > 8 && [0x49492a00, 0x4d4d002a, 0x49492b00, 0x4d4d002b].includes(dv.getUint32(0))) {
+    x = readTiff(dv, 0); return { raw: new Blob([buf], { type: 'image/tiff' }), tif: {}, blob: null, exif: nice(x), ex: tags(x), rot: 0 };
   } else if (u8[0] === 0xff && u8[1] === 0xd8) { const j = jpegInfo(dv, 0); if (j.exif) x = readTiff(dv, j.exif[0] + 10); blob = new Blob([buf], { type: 'image/jpeg' }); }
   else blob = new Blob([buf], { type: file.type });
   return { blob, exif: nice(x), rot };

@@ -15,7 +15,7 @@ export function inv(m) {
 const xyz = (x, y) => [x / y, 1, (1 - x - y) / y], col = v => v.map(x => [x]), diag = v => v.map((x, i) => v.map((_, j) => i === j ? x : 0));
 const BF = [[.8951, .2664, -.1614], [-.7502, 1.7135, .0367], [.0389, -.0685, 1.0296]];
 // RGB -> XYZ (D50'ye Bradford uyarlamalı; ICC bunu ister)
-const toPCS = s => {
+export const toPCS = s => {
   const { p, w } = SPACES[s], W = xyz(...w), P = [xyz(p[0], p[1]), xyz(p[2], p[3]), xyz(p[4], p[5])], M = [0, 1, 2].map(r => P.map(c => c[r]));
   const k = mul(inv(M), col(W)).flat(), a = mul(BF, col(W)).flat(), b = mul(BF, col(PCS)).flat();
   return mul(mul(inv(BF), mul(diag(b.map((v, i) => v / a[i])), BF)), mul(M, diag(k)));

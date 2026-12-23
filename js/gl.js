@@ -216,8 +216,9 @@ export class Engine {
     gl.generateMipmap(gl.TEXTURE_2D); this.params(true);
     return { tex, w, h, id: Math.random(), healKey: '[]', layers: [] };
   }
+  // hdr=false: TIFF gibi bitmiş görüntü; RAW ton eğrisi uygulanmaz.
   // RAW: 16 bit doğrusal veri, 1.0 üstündeki parlak alan payıyla birlikte yarım duyarlıklı dokuya yüklenir.
-  sourceLinear(raw, gain, max = this.max) {
+  sourceLinear(raw, gain, hdr = true, max = this.max) {
     if (!this.float) throw new Error('Bu ekran kartı 16 bit işlemeyi desteklemiyor.');
     const gl = this.gl, { data, w, h, ch } = reduce(raw, max), tex = gl.createTexture(), lut = new Uint16Array(65536), f = new Float32Array(1), u = new Uint32Array(f.buffer);
     for (let i = 1; i < 65536; i++) { f[0] = Math.min(65000, i / 65535 * gain); const e = (u[0] >>> 23) - 112, m = u[0] & 0x7fffff; lut[i] = e > 0 ? ((e << 10) + ((m + 0x1000) >>> 13)) : e > -11 ? ((m | 0x800000) >>> (14 - e)) : 0; }
@@ -225,7 +226,7 @@ export class Engine {
     const R = 256, b = new Uint16Array(w * Math.min(R, h) * 4).fill(0x3c00), g1 = ch > 1 ? 1 : 0, b1 = ch > 2 ? 2 : 0;
     for (let y = 0; y < h; y += R) { const n = Math.min(R, h - y); for (let i = 0, k = y * w * ch, e = w * n * 4; i < e; i += 4, k += ch) { b[i] = lut[data[k]]; b[i + 1] = lut[data[k + g1]]; b[i + 2] = lut[data[k + b1]]; } gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, w, n, gl.RGBA, gl.HALF_FLOAT, b); }
     gl.generateMipmap(gl.TEXTURE_2D); this.params(true);
-    return { tex, w, h, id: Math.random(), healKey: '[]', layers: [], hdr: true, space: 'rec2020' };
+    return { tex, w, h, id: Math.random(), healKey: '[]', layers: [], hdr, half: true, space: 'rec2020' };
   }
   freeSource(s) {
     if (!s) return; const gl = this.gl; gl.deleteTexture(s.tex); this.free(s.heal);
@@ -235,7 +236,7 @@ export class Engine {
     const key = JSON.stringify(spots); if (!spots.length) return s;
     if (key === s.healKey) return s.heal;
     const gl = this.gl, long = Math.max(s.w, s.h);
-    s.heal ||= this.target(s.w, s.h, s.hdr ? 'h' : 's');
+    s.heal ||= this.target(s.w, s.h, s.half ? 'h' : 's');
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
     this.pass('copy', s.heal, { S: s });
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);

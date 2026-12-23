@@ -3,6 +3,7 @@ import { uid, clone, clamp, look, geom, fresh, freshRaw, pick, newMask, mapper, 
 import { openFile, isPhoto, decode, shrink, turned, nice, keepExif, writeExif, exifOf, tiff, embedIcc, toBlob, save, zip, db } from './io.js';
 import { SPACES, icc } from './color.js';
 import { develop, reduce, baseEV } from './raw.js';
+import { openTiff } from './tiff.js';
 import { createDial } from './dial.js';
 import { createObi, advise, where } from './obi.js';
 
@@ -131,23 +132,23 @@ function commit(label) {
 function after() { const p = cur; marks(); if (tool === 'hist') build(); clearTimeout(p.saveT); p.saveT = setTimeout(() => { thumb(p); persist(p); }, 500); look2(); }
 function go(i) { hush(); if (!cur || i < 0 || i >= cur.hist.length) return; cur.hi = i; cur.edit = JSON.parse(cur.hist[i].s); if (!mask()) maskId = null; spotId = null; touch(); tool === 'edit' ? refresh() : build(); after(); }
 let warned = false;
-const persist = p => db.put({ id: p.id, name: p.name, blob: p.blob, edit: p.edit, rating: p.rating, exif: p.exif, order: p.order, sample: p.sample, raw: p.raw, prot: p.prot, ex: p.ex, lin: p.lin, base: p.base, gain: p.gain, mute: p.mute }).catch(() => { if (!warned) { warned = true; toast('Bu tarayıcı fotoğrafları saklayamıyor. Sekmeyi kapatmadan dışa aktar.'); } });
+const persist = p => db.put({ id: p.id, name: p.name, blob: p.blob, edit: p.edit, rating: p.rating, exif: p.exif, order: p.order, sample: p.sample, raw: p.raw, tif: p.tif, prot: p.prot, ex: p.ex, lin: p.lin, base: p.base, gain: p.gain, mute: p.mute }).catch(() => { if (!warned) { warned = true; toast('Bu tarayıcı fotoğrafları saklayamıyor. Sekmeyi kapatmadan dışa aktar.'); } });
 function marks() { const has = !!cur; $('#undo').disabled = !has || cur.hi < 1; $('#redo').disabled = !has || cur.hi >= cur.hist.length - 1; $('#paste').disabled = !clip || !has; for (const i of ['copy', 'reset', 'export', 'cmp', 'clip', 'zin', 'zout', 'zfit']) $('#' + i).disabled = !has; }
 
 /* ---------- fotoğraflar ---------- */
 function small(p, edit, n, s) { const m = mapper(edit, s.w, s.h), k = Math.min(1, n / Math.max(m.w, m.h)); return eng.toCanvas(eng.render(s, edit, { w: Math.max(1, Math.round(m.w * k)), h: Math.max(1, Math.round(m.h * k)), set: 'thumb' })).toDataURL('image/jpeg', .85); }
 function shot(p) { $('#shots img').src = p.thumb || ''; $('#shots b').textContent = photos.length; }
 function thumb(p) { if (eng.gl.isContextLost() || !p.small) return; const s = little(p); p.thumb = small(p, p.edit, 210, s); eng.freeSource(s); if (p.img) p.img.src = p.thumb; if (p === cur) shot(p); }
-const little = p => p.lin ? eng.sourceLinear(p.lin, p.gain * 2 ** p.base) : eng.source(p.small, p.small.width, p.small.height);
-const zero = p => p.raw ? freshRaw() : fresh();
+const little = p => p.lin ? eng.sourceLinear(p.lin, p.gain * 2 ** p.base, !p.tif) : eng.source(p.small, p.small.width, p.small.height);
+const zero = p => p.raw && !p.tif ? freshRaw() : fresh();
 const linSmall = p => { const s = little(p), c = eng.toCanvas(eng.render(s, fresh(), { w: s.w, h: s.h, set: 'thumb' })); eng.freeSource(s); return shrink(c, 512); };
 // Çözülmüş RAW büyük yer tutar (24 MP için yaklaşık 144 MB); yalnız son iki kare bellekte kalır.
 const rawMem = new Map();
 function rawOf(p) {
   let r = rawMem.get(p.id); rawMem.delete(p.id);
-  r ||= develop(p.raw).then(d => {
+  r ||= (p.tif ? openTiff(p.raw).then(d => ({ ...reduce(d, eng.max), gain: 1, tif: d.tif })) : develop(p.raw)).then(d => {
     if (!p.lin) {
-      p.lin = reduce(d, 512); p.lin.data = p.lin.data.slice(); p.lin.cs = 'rec2020'; p.gain = d.gain; p.base = baseEV(p.lin, d.gain, p.small); p.small = linSmall(p); const m = d.meta || {};
+      p.lin = reduce(d, 512); p.lin.data = p.lin.data.slice(); p.lin.cs = 'rec2020'; p.gain = d.gain; p.base = d.tif ? 0 : baseEV(p.lin, d.gain, p.small); if (d.tif) p.tif = d.tif; p.small = linSmall(p); const m = d.meta || {};
       const lens = m.lens?.Lens || m.lens?.makernotes?.Lens; if (lens && p.ex && !p.ex.lens) { p.ex.lens = lens; if (p.exif) p.exif.lens = lens; }
       if (p.ex && !p.ex.artist && m.artist?.trim()) p.ex.artist = m.artist.trim();
       if (!p.exif?.camera) { p.ex = { make: m.camera_make, model: m.camera_model, t: m.shutter, f: m.aperture, iso: m.iso_speed, mm: m.focal_len, lens, ...Object.fromEntries(Object.entries(p.ex || {}).filter(([, v]) => v)) }; p.exif = nice(p.ex); }
@@ -157,17 +158,17 @@ function rawOf(p) {
   rawMem.set(p.id, r); r.catch(() => rawMem.delete(p.id)); while (rawMem.size > 2) rawMem.delete(rawMem.keys().next().value); return r;
 }
 async function load(p) {
-  if (p.raw) try { const d = await rawOf(p); return eng.sourceLinear(d, p.gain * 2 ** p.base); }
-  catch (e) { console.warn('RAW:', e); if (!p.blob) throw new Error('Bu RAW dosyası çözülemedi ve içinde kullanılabilir önizleme yok.');
+  if (p.raw) try { const d = await rawOf(p); return eng.sourceLinear(d, p.gain * 2 ** p.base, !p.tif); }
+  catch (e) { console.warn('RAW:', e); if (p.tif) throw e; if (!p.blob) throw new Error('Bu RAW dosyası çözülemedi ve içinde kullanılabilir önizleme yok.');
     if (p.lin) throw new Error('RAW yeniden açılamadı: ' + e.message);
     p.raw = null; p.edit = { ...p.edit, rot: p.prot, sharp: 0, nrc: 0 }; p.hist = [{ label: 'Önizleme açıldı', s: JSON.stringify(p.edit) }]; p.hi = 0; p.small = null; persist(p); toast('Bu kameranın RAW biçimi çözülemedi; dosyadaki JPEG önizlemesi açıldı.'); }
   const img = await decode(p.blob, eng.max), s = eng.source(img, img.width, img.height); p.small ||= shrink(img, 512); img.close?.(); return s;
 }
-function make(o) { const e = { ...(o.raw ? freshRaw() : fresh()), ...o.edit }; const p = { rating: 0, exif: {}, order: Date.now() + Math.random(), ...o, edit: e, id: o.id || uid(), hi: 0 }; p.hist = [{ label: o.id ? 'Kayıtlı hâl' : 'İçe aktarıldı', s: JSON.stringify(e) }]; return p; }
+function make(o) { const e = { ...(o.raw && !o.tif ? freshRaw() : fresh()), ...o.edit }; const p = { rating: 0, exif: {}, order: Date.now() + Math.random(), ...o, edit: e, id: o.id || uid(), hi: 0 }; p.hist = [{ label: o.id ? 'Kayıtlı hâl' : 'İçe aktarıldı', s: JSON.stringify(e) }]; return p; }
 async function select(id) {
   const p = photos.find(x => x.id === id); if (!p) return;
   hush(); cur = p; maskId = spotId = null; pending = null; wbPick = false; Object.assign(view, { fit: true, px: 0, py: 0 }); $('#empty').hidden = true;
-  film(); marks(); info(); store.set('cur', id); busy(p.raw && !rawMem.has(p.id) ? 'RAW işleniyor…' : 'Açılıyor…');
+  film(); marks(); info(); store.set('cur', id); busy(p.raw && !rawMem.has(p.id) ? p.tif ? 'TIFF açılıyor…' : 'RAW işleniyor…' : 'Açılıyor…');
   try {
     const s = await load(p); if (cur !== p) { eng.freeSource(s); return; }
     eng.freeSource(src); eng.freeSource(tiny); src = s;
@@ -180,7 +181,7 @@ async function add(files) {
   for (const [i, f] of good.entries()) {
     busy(`Ekleniyor: ${i + 1} / ${good.length}`);
     try {
-      const o = await openFile(f), p = make({ name: f.name, blob: o.blob, exif: o.exif, raw: o.raw, prot: o.rot, ex: o.ex });
+      const o = await openFile(f), p = make({ name: f.name, blob: o.blob, exif: o.exif, raw: o.raw, tif: o.tif, prot: o.rot, ex: o.ex });
       if (o.blob) { const b = await decode(o.blob, 8192); p.small = turned(shrink(b, 512), o.raw ? o.rot : 0); b.close?.(); } else await rawOf(p);
       thumb(p); photos.push(p); persist(p); first ||= p; film();
     } catch (e) { bad.push(f.name + ': ' + e.message); }
@@ -208,7 +209,7 @@ function film() {
     return el('div', { className: 'fr' + (sel.has(p.id) && sel.size > 1 ? ' sel' : '') }, b, attr(el('span', { className: 'n', textContent: '★'.repeat(p.rating) }), { 'aria-label': p.rating ? p.rating + ' yıldız' : '' }));
   })); f.scrollLeft = left; f.scrollTop = top; f.hidden = !photos.length; f.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); if (was !== f.hidden) { layout(); touch(); }
 }
-function info() { $('#info').textContent = !cur ? '' : sel.size > 1 ? sel.size + ' fotoğraf seçili. Yapıştırma ve dışa aktarma hepsine uygulanır.' : [cur.sample ? cur.name + ' (yapay örnek kare)' : cur.name, cur.exif?.camera, cur.exif?.lens, cur.exif?.shot, cur.raw && src?.hdr ? 'RAW, 16 bit' : ''].filter(Boolean).join(', '); }
+function info() { $('#info').textContent = !cur ? '' : sel.size > 1 ? sel.size + ' fotoğraf seçili. Yapıştırma ve dışa aktarma hepsine uygulanır.' : [cur.sample ? cur.name + ' (yapay örnek kare)' : cur.name, cur.exif?.camera, cur.exif?.lens, cur.exif?.shot, cur.tif ? `TIFF, ${cur.tif.bits || 16} bit${cur.tif.space ? ', ' + cur.tif.space : ', profil yok (sRGB sayıldı)'}` : cur.raw && src?.hdr ? 'RAW, 16 bit' : ''].filter(Boolean).join(', '); }
 
 /* ---------- panel parçaları ---------- */
 let nid = 0;
@@ -570,7 +571,7 @@ function xnote() { const n = targets().length, m = cur && src && mapper(E(), src
   $('#xqL').hidden = f === 'png' || f === 'tiff'; $('#xexif').closest('label').hidden = f === 'png' || f === 'webp'; $('#xcs').disabled = f === 'webp'; if (f === 'webp') $('#xcs').value = 'srgb'; const cs = $('#xcs').value;
   if (n > 1) t.push(`${n} fotoğraf tek ZIP dosyası olarak iner.`); else if (m) { const k = L ? Math.min(1, L / Math.max(m.w, m.h)) : 1, w = Math.round(m.w * k), h = Math.round(m.h * k); t.push(`${w} × ${h} piksel${f === 'tiff' ? `, yaklaşık ${Math.max(1, Math.round(w * h * 6 / 1e6))} MB` : ''}.`); }
   if (cs === 'prophoto' && f !== 'tiff') t.push('ProPhoto 8 bitte renk geçişlerini basamaklandırabilir; 16 bit TIFF seç.');
-  if (cs !== 'srgb' && targets().some(p => !p.raw)) t.push('RAW olmayan fotoğrafların rengi sRGB sınırında kalır.');
+  if (cs !== 'srgb' && targets().some(p => !p.raw)) t.push('JPEG, PNG ve WebP karelerin rengi sRGB sınırında kalır.');
   $('#xnote').textContent = t.join(' '); }
 async function exportAll() {
   const list = targets(), fmt = $('#xfmt').value, L = +$('#xsize').value, q = clamp(+$('#xq').value || 92, 1, 100) / 100, suf = $('#xsuf').value, exif = $('#xexif').checked, cs = $('#xcs').value, ext = { jpeg: 'jpg', tiff: 'tif' }[fmt] || fmt, files = [], go = $('#xgo'); go.disabled = true; hush(); mood(); for (const i of ['xfmt', 'xcs', 'xq', 'xsize', 'xsuf']) store.set(i, $('#' + i).value);
